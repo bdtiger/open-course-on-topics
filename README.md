@@ -77,7 +77,7 @@ Ousset (2025-26), which found two open problems that this project takes on:
 
 | Folder | What it contains |
 |---|---|
-| `project-code/` | The Python code. `hmm.py` has the HMM, written from scratch with NumPy. `plot_baum_welch.py` makes the figure used in the progress report. |
+| `project-code/` | The Python code, in three folders: `model/` (shared model code), `toy/` (the toy examples) and `real_data_analysis/` (the real data). See [The code](#the-code). |
 | `progress-report/` | The two-week progress reports sent to the supervisor, also in LaTeX. |
 | `planning-doc/` | The step-by-step plan that was followed to build the toy HMM. |
 | `docs/` | Notes that describe the dataset (what files there are, what is inside them). |
@@ -88,19 +88,31 @@ the biology group and is too large for git. The notes in `docs/` describe it.
 
 ## The code
 
-`project-code/hmm.py` contains, in this order:
+```
+project-code/
+  pyproject.toml        makes model/ importable from every folder
+  model/                shared by the toy and the real data; holds no data
+    population_model.py · starting_values.py · utils.py
+  toy/                  the toy examples; every file starts with toy_
+    toy_hmm.py · toy_hmm_parameters.py · toy_parameters.py
+    toy_checks.py · toy_experiments.py · toy_plots.py · toy_results/
+  real_data_analysis/   the real data
+    preprocessing.py · checks.py · plotting.py · visualization.ipynb
+```
 
-- A small toy model with 3 hidden states and 4 observation symbols.
-- A sampler that generates fake sequences from the model.
-- The **forward** and **backward** algorithms, with scaling so long sequences
-  do not underflow.
-- The **posteriors** gamma and xi (the E-step).
-- **Baum-Welch** re-estimation (the M-step), repeated until the likelihood stops
-  improving.
+- `model/population_model.py` is the population model and its EM;
+  `starting_values.py` makes the starting values and runs the fit from several
+  starts; `utils.py` saves and loads results as JSON.
+- `toy/toy_hmm.py` is the discrete HMM written from scratch with NumPy:
+  sampler, forward and backward with scaling, the posteriors gamma and xi, and
+  Baum-Welch. `toy_checks.py` runs the sanity checks, `toy_experiments.py` runs
+  the experiments and saves JSON to `toy_results/`, and `toy_plots.py` makes
+  the figures from that JSON.
+- `real_data_analysis/preprocessing.py` turns `adata_final.h5ad` into the arrays
+  the fit uses; `checks.py` checks them (skipped if the data file is not on the
+  computer).
 
-Running the file directly performs a set of sanity checks, for example that the
-forward and backward algorithms give the same likelihood and that all
-probability rows sum to one.
+`toy/` and `real_data_analysis/` import from `model/`, never from each other.
 
 ## How to run
 
@@ -110,15 +122,23 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 
-# 2. Run the toy HMM with its self-checks
+# 2. Make model/ importable (once)
 cd project-code
-python hmm.py
+python -m pip install -e . --config-settings editable_mode=compat
 
-# 3. Re-create the Baum-Welch figure for the progress report
-python plot_baum_welch.py
+# 3. Toy: checks, experiments (writes toy_results/*.json), figures
+cd toy
+python toy_checks.py
+python toy_experiments.py
+python toy_plots.py
+
+# 4. Real data: checks
+cd ../real_data_analysis
+python checks.py
 ```
 
-The figure is written to `progress-report/figures/baum_welch.pdf`.
+Run each script from its own folder. The figures are written to
+`progress-report/figures/`.
 
 ## Building the progress reports
 
