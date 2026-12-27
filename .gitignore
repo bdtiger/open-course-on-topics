@@ -11,6 +11,7 @@
 # Build and system files inside the tracked folders
 __pycache__/
 *.pyc
+*.egg-info/
 .DS_Store
 ~$*
 *.aux

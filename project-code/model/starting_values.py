@@ -7,7 +7,7 @@ Shapes follow the conventions at the top of population_model.py.
 import numpy as np
 from sklearn.cluster import KMeans
 
-from population_model import fit_population_model
+from model.population_model import fit_population_model
 
 
 def householder_start(p0, p1, floor=0.01):
@@ -55,7 +55,7 @@ def householder_start(p0, p1, floor=0.01):
 def random_start(number_of_states, random_generator):
     """
     Random starting pi and A: every row a random probability distribution (uniform Dirichlet),
-    as random_parameters in hmm.py. A Dirichlet draw is never exactly 0.
+    as random_parameters in toy/toy_hmm.py. A Dirichlet draw is never exactly 0.
 
     Parameters
     ----------

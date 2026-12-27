@@ -1,19 +1,24 @@
 """
-Sanity checks for the algorithms in hmm.py (on a short fixed sequence), population_model.py and
-starting_values.py (with the toy constants of toy_parameters.py).
-Run after changing anything in these files:  ../.venv/bin/python checks.py
+Sanity checks for the toy example and the shared model code: toy_hmm.py (on a short fixed sequence),
+and model/population_model.py and model/starting_values.py (with the toy constants of toy_parameters.py).
+Run after changing anything in these files, from toy/:  ../../.venv/bin/python toy_checks.py
 """
 from itertools import permutations
 
 import numpy as np
 from scipy.stats import multivariate_normal
 
-import population_model
-import starting_values
-import toy_parameters as toy   # toy.pi, toy.A, ...; hmm.py below has its own pi, A, STATES
-
-from hmm import (STATES, SYMBOLS, pi, A, B, validate_hmm_parameters, sample_hmm_sequence,
-                 forward_algorithm, backward_algorithm, posteriors, m_step)
+import toy_parameters as toy   # toy.pi, toy.A, ...; toy_hmm_parameters below has its own pi, A, STATES
+from model import population_model, starting_values
+from toy_hmm import (
+    validate_hmm_parameters,
+    sample_hmm_sequence,
+    forward_algorithm,
+    backward_algorithm,
+    posteriors,
+    m_step,
+)
+from toy_hmm_parameters import STATES, SYMBOLS, pi, A, B
 
 
 def run_sanity_checks():
@@ -59,7 +64,7 @@ def run_sanity_checks():
 
 
 def run_population_checks():
-    """Population model (population_model.py): proportions against hand-computed values."""
+    """Population model (model/population_model.py): proportions against hand-computed values."""
     proportions = population_model.get_proportions(toy.pi, toy.A, toy.NUMBER_OF_WEEKS)
     print("proportions (rows are p_0 .. p_3):\n", proportions)
 
@@ -383,4 +388,4 @@ def run_population_checks():
 if __name__ == "__main__":
     run_sanity_checks()
     run_population_checks()
-    print("all checks passed")
+    print("all toy checks passed")

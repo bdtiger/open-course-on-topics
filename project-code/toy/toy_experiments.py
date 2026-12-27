@@ -1,20 +1,23 @@
 """
-Experiments on the toy HMM and the toy population model. hmm.py, population_model.py and
-starting_values.py hold the algorithms; this file runs them and saves the results.
+Experiments on the toy HMM and the toy population model. toy_hmm.py and model/ (population_model.py,
+starting_values.py) hold the algorithms; this file runs them and saves the results.
 
-One function per experiment. Each saves a JSON file in results/ (see utils.py); plot_results.py reads
-those files. To refresh a figure after changing values: run this file, then plot_results.py.
+One function per experiment. Each saves a JSON file in toy_results/ (see model/utils.py); toy_plots.py
+reads those files. To refresh a figure after changing values: run this file, then toy_plots.py.
 
-Run:  ../.venv/bin/python run_experiments.py
+Run from toy/:  ../../.venv/bin/python toy_experiments.py
 """
+from pathlib import Path
+
 import numpy as np
 
-import population_model
-import starting_values
-import toy_parameters as toy   # toy.pi, toy.A, ...; hmm.py below has its own pi, A, STATES
+import toy_parameters as toy   # toy.pi, toy.A, ...; toy_hmm_parameters below has its own pi, A, STATES
+from model import population_model, starting_values
+from model.utils import save_results
+from toy_hmm import sample_hmm_sequence, random_parameters, forward_algorithm, baum_welch
+from toy_hmm_parameters import STATES, SYMBOLS, pi, A, B
 
-from hmm import STATES, SYMBOLS, pi, A, B, sample_hmm_sequence, random_parameters, forward_algorithm, baum_welch
-from utils import save_results
+RESULTS_DIR = Path(__file__).resolve().parent / "toy_results"  # created on first save
 
 
 def run_baum_welch_restarts(T=2000, n_restarts=5, max_iterations=200):
@@ -29,7 +32,7 @@ def run_baum_welch_restarts(T=2000, n_restarts=5, max_iterations=200):
 
     Returns
     -------
-    None; writes results/baum_welch_restarts.json with the settings, state and symbol names,
+    None; writes toy_results/baum_welch_restarts.json with the settings, state and symbol names,
     the true pi, A, B and their log-likelihood, and per restart its number, fitted pi, A, B and log-likelihoods
     """
     # 1. one long observation sequence from the true model
@@ -60,7 +63,7 @@ def run_baum_welch_restarts(T=2000, n_restarts=5, max_iterations=200):
               f"log-likelihood {log_likelihoods[0]:.1f} -> {log_likelihoods[-1]:.1f}")
 
     # 4. save everything the plots and the report need
-    path = save_results("baum_welch_restarts", {
+    path = save_results(RESULTS_DIR, "baum_welch_restarts", {
         "T": T, "n_restarts": n_restarts, "max_iterations": max_iterations,
         "states": STATES, "symbols": SYMBOLS,
         "true": {"pi": pi, "A": A, "B": B, "log_likelihood": log_likelihood_true},
@@ -88,7 +91,7 @@ def run_population_recovery(cells_per_week, number_of_random_starts=20, max_iter
 
     Returns
     -------
-    None; writes results/population_recovery_<cells_per_week>.json with the settings, the simulated
+    None; writes toy_results/population_recovery_<cells_per_week>.json with the settings, the simulated
     cells (X, weeks, true states), the true parameters with their p_t and l, every fit with its states
     matched to MA, T, MU, the index of the best fit, and the best fit's p_t and observed soft proportions
     """
@@ -167,7 +170,7 @@ def run_population_recovery(cells_per_week, number_of_random_starts=20, max_iter
         print(f"row {state}: largest |A_fit - A_true| = {np.abs(best['A'][j] - toy.A[j]).max():.3f}")
 
     # 7. Save everything the plots and the report need
-    path = save_results(f"population_recovery_{cells_per_week}", {
+    path = save_results(RESULTS_DIR, f"population_recovery_{cells_per_week}", {
         "cells_per_week": cells_per_week, "number_of_random_starts": number_of_random_starts,
         "max_iterations": max_iterations, "seed": seed,
         "number_of_weeks": toy.NUMBER_OF_WEEKS, "states": toy.STATES,

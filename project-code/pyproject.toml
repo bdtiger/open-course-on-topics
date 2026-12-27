@@ -1,0 +1,16 @@
+# Makes the shared model/ folder importable from every folder (toy/, real_data_analysis/, the notebook):
+#     from model import population_model
+# Install once, from project-code/:
+#     ../.venv/bin/python -m pip install -e . --config-settings editable_mode=compat
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cell-state-model"
+version = "0.1.0"
+description = "Population model and EM shared by the toy example and the real-data analysis"
+requires-python = ">=3.9"
+
+[tool.setuptools]
+packages = ["model"]

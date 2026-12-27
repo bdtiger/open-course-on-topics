@@ -1,6 +1,6 @@
 """
 Population model and its EM algorithm. Algorithms only: no data, no constants,
-no prints. The toy parameters are in toy_parameters.py, the starting values in starting_values.py.
+no prints. The toy parameters are in toy/toy_parameters.py, the starting values in starting_values.py.
 """
 from itertools import permutations
 

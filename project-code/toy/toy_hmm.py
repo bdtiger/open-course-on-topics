@@ -1,4 +1,8 @@
 
+"""
+Discrete HMM algorithms for the toy example: sampling, forward, backward, posteriors and Baum-Welch.
+Algorithms only: the toy HMM's states, symbols and true pi, A, B are in toy_hmm_parameters.py.
+"""
 import numpy as np
 
 # Shape conventions
@@ -7,24 +11,6 @@ import numpy as np
 #   T = sequence length           (observations has length T)
 #   pi: (N,)   A: (N, N)   B: (N, M)
 #   alpha, beta, gamma: (T, N)    xi: (T-1, N, N)
-
-
-STATES = ["S1", "S2", "S3"]
-SYMBOLS = ["A", "B", "C", "D"]
-
-pi = np.array([0.6, 0.3, 0.1])  # Initial state probabilities
-
-A = np.array([
-    [0.7, 0.2, 0.1],  # Transition probabilities from S1
-    [0.1, 0.3, 0.6],  # Transition probabilities from S2
-    [0.2, 0.3, 0.5]   # Transition probabilities from S3
-])
-
-B = np.array([
-    [0.7, 0.1, 0.1, 0.1],  # Emission probabilities for S1
-    [0.1, 0.7, 0.1, 0.1],  # Emission probabilities for S2
-    [0.1, 0.1, 0.4, 0.4]   # Emission probabilities for S3
-])
 
 
 def validate_hmm_parameters(pi, A, B):
@@ -42,7 +28,7 @@ def validate_hmm_parameters(pi, A, B):
     None; raises AssertionError if a shape or a row sum is wrong
     """
     N = len(pi)
-    M = len(SYMBOLS)
+    M = B.shape[1]  # number of symbols
     assert pi.ndim == 1 and N > 0, "pi must be a non-empty 1-D array"
     assert A.shape == (N, N), "A must be N x N"
     assert B.shape == (N, M), "B must be N x M (one row per state, one column per symbol)"
@@ -50,8 +36,6 @@ def validate_hmm_parameters(pi, A, B):
     assert np.allclose(A.sum(axis=1), 1), "Transition probabilities must sum to 1 for each state."
     assert np.allclose(B.sum(axis=1), 1), "Emission probabilities must sum to 1 for each state."
 
-
-validate_hmm_parameters(pi, A, B)
 
 
 def pick_from_row(probability_row, random_generator):

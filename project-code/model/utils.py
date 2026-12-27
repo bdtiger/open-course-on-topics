@@ -1,18 +1,15 @@
 """
-Shared helpers for the project. hmm.py holds the algorithms, run_experiments.py runs them,
-plot_results.py draws figures; this file holds what they have in common.
+Shared helpers for the toy example (toy/) and the real-data analysis (real_data_analysis/).
 
 Currently: saving and loading experiment results.
-Every experiment saves one JSON file in results/<name>.json. That file is the single source
-of truth: plots and the numbers quoted in the report are made from it, never from a live run.
-To refresh a figure after changing values, rerun the experiment in run_experiments.py (rewrites the JSON), then plot_results.py.
+Every experiment saves one JSON file, <results_dir>/<name>.json; the toy uses toy/toy_results/, the real data
+real_data_analysis/results/. That file is the single source of truth: plots and the numbers quoted in the
+report are made from it, never from a live run. To refresh a figure after changing values, rerun the
+experiment (rewrites the JSON), then the plot file.
 """
 import json
-from pathlib import Path
 
 import numpy as np
-
-RESULTS_DIR = Path(__file__).resolve().parent / "results"  # project-code/results/, created on first save
 
 
 def _to_builtin(value):
@@ -31,12 +28,13 @@ def _to_builtin(value):
     return value
 
 
-def save_results(name, results):
+def save_results(results_dir, name, results):
     """
-    Save a results dict as results/<name>.json (overwrites an existing file).
+    Save a results dict as <results_dir>/<name>.json (overwrites an existing file).
 
     Parameters
     ----------
+    results_dir: pathlib.Path, the folder for the JSON files; created on first save
     name: str, file name without extension, e.g. "baum_welch_restarts"
     results: dict; may contain numpy arrays, numpy scalars, nested dicts and lists
 
@@ -44,24 +42,25 @@ def save_results(name, results):
     -------
     pathlib.Path of the file written
     """
-    RESULTS_DIR.mkdir(exist_ok=True)
-    path = RESULTS_DIR / f"{name}.json"
+    results_dir.mkdir(parents=True, exist_ok=True)
+    path = results_dir / f"{name}.json"
     with open(path, "w") as f:
         json.dump(_to_builtin(results), f, indent=2)
     return path
 
 
-def load_results(name):
+def load_results(results_dir, name):
     """
-    Load results/<name>.json. Raises FileNotFoundError if the experiment has not been run.
+    Load <results_dir>/<name>.json. Raises FileNotFoundError if the experiment has not been run.
 
     Parameters
     ----------
+    results_dir: pathlib.Path, the folder given to save_results
     name: str, the name given to save_results
 
     Returns
     -------
     dict, the saved results; arrays come back as nested lists
     """
-    with open(RESULTS_DIR / f"{name}.json") as f:
+    with open(results_dir / f"{name}.json") as f:
         return json.load(f)
