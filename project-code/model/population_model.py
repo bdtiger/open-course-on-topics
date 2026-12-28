@@ -495,3 +495,41 @@ def match_states(pi, A, means, variances, means_reference):
 
     # Step 3. Reorder pi, A (rows, then columns), means and variances
     return pi[best_order], A[best_order][:, best_order], means[best_order], variances[best_order]
+
+
+def order_fitted_states(pi, A, means, variances, cells_per_state, marker_columns):
+    """
+    Put the fitted states of a real-data fit in a fixed order. Real data have no true means, so
+    match_states cannot be used; the order comes from the fit itself:
+
+        1. marked state = the state with the highest mean over the marker genes (marker_columns)
+        2. the other states, the one holding the most cells first (cells_per_state)
+        3. reorder: the other states first, the marked state last
+              pi_new[j]     = pi[order[j]]
+              A_new[j, k]   = A[order[j], order[k]]      rows and columns, so A_jk stays "from j to k"
+              means_new[j]  = means[order[j]],  variances_new[j] = variances[order[j]]
+
+    Reordering only renames the states: the proportions, r and l of the cells do not change.
+
+    Parameters
+    ----------
+    pi:              (N,) fitted initial state proportions
+    A:               (N, N) fitted transition probabilities
+    means:           (N, d) fitted means
+    variances:       (N, d) fitted variances (diagonal of U_j)
+    cells_per_state: (N,) soft number of cells in each fitted state, all weeks together
+    marker_columns:  list of int, the columns of the marker genes in means
+
+    Returns
+    -------
+    pi, A, means, variances: the same parameters, in the new order
+    """
+    # Step 1. The marked state: highest mean over the marker genes
+    marked_state = int(np.argmax(means[:, marker_columns].mean(axis=1)))
+
+    # Step 2. The other states, most cells first
+    other_states = [j for j in np.argsort(-np.asarray(cells_per_state)) if j != marked_state]
+
+    # Step 3. Reorder pi, A (rows, then columns), means and variances
+    order = other_states + [marked_state]
+    return pi[order], A[order][:, order], means[order], variances[order]

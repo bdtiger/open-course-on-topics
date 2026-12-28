@@ -15,6 +15,9 @@ FIGURES_DIR = Path(__file__).resolve().parent.parent.parent / "progress-report" 
 
 # Colours. Categorical: fixed order, one per restart. Magnitude: one hue, light to dark.
 SERIES = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#4a3aa7", "#e34948"]
+STATE_COLOURS = {"MA": SERIES[0], "T": SERIES[1], "MU": SERIES[2]}   # Blue, orange, green
+FITTED_STATE_COLOURS = {"MA (a)": SERIES[0], "MA (b)": SERIES[4], "MU": SERIES[2]}   # Blue, pink, green: never T's orange
+BATCH_COLOURS = {"ss2": SERIES[6], "ss3": SERIES[3]}   # Violet and amber: never the colour of a state
 GRAY = "#52514e"
 GRID = "#e7e6e1"
 BLUES = LinearSegmentedColormap.from_list("blues", ["#fcfcfb", "#2a78d6", "#0d3b73"])

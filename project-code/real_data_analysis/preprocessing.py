@@ -1,15 +1,15 @@
 """
 Real data: turn adata_final.h5ad into the arrays the population model is fitted on.
 
-Preprocessing only: no fitting, no plots, no prints. The fit gets only X and weeks. The label, batch,
-gate and sex of every cell go into a side table, which is used only to check the result afterwards,
-so the toy data and the real data go through the same fitting code.
+Preprocessing only: no fitting, no plots, no prints. The fit gets only X and weeks. The state, batch,
+gate and sex of every cell go into a separate table, cell_labels, which is used only to check the
+result afterwards, so the toy data and the real data go through the same fitting code.
 
 The gene values come from adata.raw, with ss2 and ss3 put back on one scale first; rebuild_values explains why.
 
 Use:
     adata = anndata.read_h5ad(DATA_PATH)
-    X, weeks, side_table = cells_to_arrays(adata, MARKER_GENES)
+    X, weeks, cell_labels = cells_to_arrays(adata, MARKER_GENES)
 """
 from pathlib import Path
 
@@ -21,20 +21,53 @@ DATA_PATH = Path(__file__).resolve().parent.parent.parent / "course-topic-projec
 
 DAY_TO_WEEK = {"Healthy": 0, "D7": 1, "D14": 2, "D21": 3}  # The day of each cell is in obs["ischemia"]
 STATES = ["MA", "T", "MU"]
+BATCHES = ["ss2", "ss3"]
 
-# Marker genes from the dataset read-me: its top 25 genes of cluster 2 (T) and its top 25 genes of the
-# mural cells (MU). Four genes of the cluster-2 list are not in the file and are left out:
-# Duxf3, AW822073, Rpl13, Atp5c1.
-T_MARKER_GENES = [
-    "Ttn", "Sfi1", "Fau-ps2", "Neb", "Gapdh", "Ilk", "Ppp1ca", "Tpt1", "Rac1", "Aldh2", "Cfl1",
-    "Ubb", "Tmem50a", "Anxa5", "Taf10", "Rps3", "App", "Eif4h", "Pdia3", "Eef1a1", "Hsp90b1",
-]  # 21 genes
-MU_MARKER_GENES = [
+# The top 25 genes of cluster 2 (T) and the top 25 genes of the mural cells (MU), as listed in the
+# dataset read-me, in its order
+READ_ME_T_GENES = [
+    "Ttn", "Sfi1", "Duxf3", "AW822073", "Fau-ps2", "Neb", "Gapdh", "Ilk", "Ppp1ca",
+    "Tpt1", "Rac1", "Aldh2", "Cfl1", "Ubb", "Tmem50a", "Anxa5", "Taf10", "Rps3",
+    "App", "Rpl13", "Eif4h", "Atp5c1", "Pdia3", "Eef1a1", "Hsp90b1",
+]
+READ_ME_MU_GENES = [
     "Notch3", "Gucy1a1", "Itga7", "Myl9", "Pdgfrb", "Cald1", "Cpe", "Mylk", "Myh11",
     "Rbpms", "Tinagl1", "Epas1", "Mcam", "Ndufa4l2", "Tpm1", "Rasl12", "Atp1b2",
     "Ano1", "Gucy1b1", "Rgs5", "Tpm2", "Pde3a", "Mfge8", "Dlc1", "Acta2",
-]  # 25 genes
+]
+
+# Marker genes: the read-me genes, without the four of the cluster-2 list that are not in the file
+GENES_NOT_IN_FILE = ["Duxf3", "AW822073", "Rpl13", "Atp5c1"]
+T_MARKER_GENES = [gene for gene in READ_ME_T_GENES if gene not in GENES_NOT_IN_FILE]   # 21 genes
+MU_MARKER_GENES = list(READ_ME_MU_GENES)                                                # 25 genes
 MARKER_GENES = T_MARKER_GENES + MU_MARKER_GENES  # 46 genes, always in this order
+
+
+def label_cells(adata):
+    """
+    Label every cell of the file MA, T, MU or other, as in the dataset read-me:
+        T     = cluster_ct "2" (PDGFRb+ macrophages),
+        MA    = cell_type "Macrophages", except the T cells,
+        MU    = cell_type "Mural cells",
+        other = every other cell type (FAPs, APCs, T-cells, ...).
+
+    Parameters
+    ----------
+    adata: AnnData read from DATA_PATH
+
+    Returns
+    -------
+    state: (n_cells,) array of str, "MA", "T", "MU" or "other", in the order of adata.obs
+    """
+    obs = adata.obs
+    is_T = (obs["cluster_ct"].astype(str) == "2").to_numpy()
+    is_MA = (obs["cell_type"].astype(str) == "Macrophages").to_numpy() & ~is_T
+    is_MU = (obs["cell_type"].astype(str) == "Mural cells").to_numpy()
+    return np.select(
+        [is_MA, is_T, is_MU],
+        STATES,
+        default="other",
+    )
 
 
 def rebuild_values(adata):
@@ -108,15 +141,12 @@ def cells_to_arrays(adata, genes):
     """
     Turn the data file into the arrays the population model is fitted on.
 
-        Step 1. Label every cell MA, T, MU or other, as in the dataset read-me:
-                T  = cluster_ct "2" (PDGFRb+ macrophages),
-                MA = cell_type "Macrophages", except the T cells,
-                MU = cell_type "Mural cells".
+        Step 1. Label every cell MA, T, MU or other (label_cells).
         Step 2. Keep the MA, T and MU cells, in the order of the file.
         Step 3. Put ss2 and ss3 on one scale (rebuild_values).
         Step 4. Keep only the given genes.
         Step 5. Day -> week: Healthy 0, D7 1, D14 2, D21 3.
-        Step 6. Side table: label, batch, gate and sex of every kept cell. The fit never sees it.
+        Step 6. Cell labels: state, batch, gate and sex of every kept cell. The fit never sees them.
 
     Parameters
     ----------
@@ -127,20 +157,11 @@ def cells_to_arrays(adata, genes):
     -------
     X:          (n_cells, d) float array, log1p(counts per 10^4); column k is genes[k]
     weeks:      (n_cells,) int array, the week (0-3) of every cell
-    side_table: pandas DataFrame, row i is cell i of X, indexed by cell name; columns
+    cell_labels: pandas DataFrame, row i is cell i of X, indexed by cell name; columns
                 state (MA / T / MU), batch (ss2 / ss3), gate (FACS sort gate, from obs["cell_identity"]), sex
     """
-    obs = adata.obs
-
     # Step 1. Label every cell
-    is_T = (obs["cluster_ct"].astype(str) == "2").to_numpy()
-    is_MA = (obs["cell_type"].astype(str) == "Macrophages").to_numpy() & ~is_T
-    is_MU = (obs["cell_type"].astype(str) == "Mural cells").to_numpy()
-    state = np.select(
-        [is_MA, is_T, is_MU],
-        STATES,
-        default="other",
-    )
+    state = label_cells(adata)
 
     # Step 2. Keep the MA, T and MU cells
     keep = state != "other"
@@ -158,8 +179,8 @@ def cells_to_arrays(adata, genes):
     # Step 5. Day -> week
     weeks = np.array([DAY_TO_WEEK[day] for day in cells.obs["ischemia"].astype(str)])
 
-    # Step 6. Side table
-    side_table = pd.DataFrame(
+    # Step 6. Cell labels
+    cell_labels = pd.DataFrame(
         {
             "state": state[keep],
             "batch": cells.obs["batch"].astype(str).to_numpy(),
@@ -168,4 +189,4 @@ def cells_to_arrays(adata, genes):
         },
         index=cells.obs_names,
     )
-    return X, weeks, side_table
+    return X, weeks, cell_labels

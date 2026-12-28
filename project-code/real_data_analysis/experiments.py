@@ -1,5 +1,5 @@
 """
-Experiments on the real data. preprocessing.py turns the data file into X, weeks and the side table;
+Experiments on the real data. preprocessing.py turns the data file into X, weeks and the cell labels;
 model/ holds the algorithms; this file runs them and saves the results.
 
 One function per experiment. Each saves a JSON file in results/ (see model/utils.py); plots.py reads
@@ -15,23 +15,33 @@ import numpy as np
 import pandas as pd
 
 import preprocessing   # preprocessing.DATA_PATH, preprocessing.MARKER_GENES, preprocessing.cells_to_arrays, ...
+from model import population_model, starting_values
 from model.utils import save_results
 
 RESULTS_DIR = Path(__file__).resolve().parent / "results"  # created on first save
+FITTED_STATE_NAMES = ["MA (a)", "MA (b)", "MU"]   # The order order_fitted_states gives, with the MU genes as marker genes
 
 
-def run_real_data_summary(number_of_bins=30):
+def compute_and_save_real_data_summary(number_of_bins=30):
     """
     A look at the cells before fitting: how many cells there are in each group, and what the values
     of each gene look like in each state. Nothing is fitted.
 
-        Step 1. Read the data file and turn it into X, weeks and the side table (cells_to_arrays).
-        Step 2. Count the cells in every group of week, state, batch and gate.
-        Step 3. Per gene: number_of_bins equal bins from 0 to the largest value of that gene over all
+        Step 1. Read the data file and turn it into X, weeks and the cell labels (cells_to_arrays).
+        Step 2. Count all cells of the file per state and week, the other cell types too (label_cells):
+                in total, and per batch.
+        Step 3. The read-me's 50 genes: per list, how many are in adata.raw and in adata.X, and which
+                are not in the file.
+        Step 4. Fix the two scales on all cells of the file (rebuild_values). Per batch: the per-cell
+                totals before and after. Per gene: the mean in ss2 cells minus the mean in ss3 cells,
+                for the MA cells of week 0 (the only group with many cells in both batches), before
+                and after.
+        Step 5. Count the MA, T and MU cells in every group of week, state, batch and gate.
+        Step 6. Per gene: number_of_bins equal bins from 0 to the largest value of that gene over all
                 kept cells. The three states share the bins, so their histograms can be compared.
-        Step 4. Per gene and state: the number of cells in each bin, and the number of cells whose
+        Step 7. Per gene and state: the number of cells in each bin, and the number of cells whose
                 value is exactly 0 (the first bin also holds small values above 0).
-        Step 5. Save.
+        Step 8. Save.
 
     Parameters
     ----------
@@ -41,6 +51,16 @@ def run_real_data_summary(number_of_bins=30):
     -------
     None; writes results/real_data_summary.json with
         states, weeks, genes:  the order of the arrays below
+        cells_per_week:        all cells of the file: rows MA, T, MU, other cell types, MA + T + MU
+                               (into the model), all cells in the file; columns weeks 0-3 and total
+        cells_per_batch:       all cells of the file per state and batch: row i is (state[i], batch[i]),
+                               states MA, T, MU, other cell types; columns weeks 0-3 and total
+        read_me_genes:         rows the two read-me lists (T, MU); columns the genes in the list, in
+                               adata.raw, in adata.X; not_in_file: the read-me genes not in adata.raw
+        per_cell_totals:       rows ss2, ss3; columns the median per-cell total before the fix (adata.raw
+                               after one expm1), the smallest and the largest after the fix
+        ss2_minus_ss3:         MA cells of week 0, per gene: the mean in ss2 cells minus the mean in ss3
+                               cells, before (adata.raw as stored) and after the fix; ss2_cells, ss3_cells
         cell_counts:           one entry per group of week, state, batch and gate that has cells:
                                {"week", "state", "batch", "gate", "cells"}
         histograms:            number_of_bins;
@@ -55,11 +75,71 @@ def run_real_data_summary(number_of_bins=30):
         warnings.filterwarnings("ignore", message="Transforming to str index")  # anndata note on reading the file
         adata = anndata.read_h5ad(preprocessing.DATA_PATH)
     genes = preprocessing.MARKER_GENES
-    X, weeks, side_table = preprocessing.cells_to_arrays(adata, genes)
-    states = side_table["state"].to_numpy()
+    X, weeks, cell_labels = preprocessing.cells_to_arrays(adata, genes)
+    states = cell_labels["state"].to_numpy()
 
-    # Step 2. Cells per group of week, state, batch and gate, in the state order MA, T, MU
-    groups = side_table.assign(
+    # Step 2. Cells of the file per state and week, the other cell types too: in total, then per batch
+    state_all = preprocessing.label_cells(adata)
+    weeks_all = np.array([preprocessing.DAY_TO_WEEK[day] for day in adata.obs["ischemia"].astype(str)])
+    batch_all = adata.obs["batch"].astype(str).to_numpy()
+    rows = preprocessing.STATES + ["other"]
+    counts = pd.crosstab(state_all, weeks_all).reindex(index=rows, columns=range(4), fill_value=0)
+    counts.loc["MA + T + MU (into the model)"] = counts.loc[preprocessing.STATES].sum()
+    counts.loc["all cells in the file"] = counts.loc[rows].sum()
+    counts = counts.rename(index={"other": "other cell types"})
+    counts["total"] = counts.sum(axis=1)
+
+    counts_per_batch = pd.crosstab(
+        [state_all, batch_all],
+        weeks_all,
+    ).reindex(
+        index=pd.MultiIndex.from_product([rows, preprocessing.BATCHES]),
+        columns=range(4),
+        fill_value=0,
+    )
+    counts_per_batch = counts_per_batch.rename(index={"other": "other cell types"})
+    counts_per_batch["total"] = counts_per_batch.sum(axis=1)
+
+    # Step 3. The read-me's 50 genes: in adata.raw (all 22600 genes) and in adata.X (6176 genes)?
+    genes_per_list = []
+    for read_me_list in [preprocessing.READ_ME_T_GENES, preprocessing.READ_ME_MU_GENES]:
+        genes_per_list.append([
+            len(read_me_list),
+            sum(gene in adata.raw.var_names for gene in read_me_list),
+            sum(gene in adata.var_names for gene in read_me_list),
+        ])
+    genes_not_in_file = [
+        gene
+        for gene in preprocessing.READ_ME_T_GENES + preprocessing.READ_ME_MU_GENES
+        if gene not in adata.raw.var_names
+    ]
+
+    # Step 4. The scale fix on all cells of the file: per-cell totals per batch, then ss2 against ss3 per gene
+    raw = adata.raw.X.astype(np.float64)           # As stored in the file
+    values = preprocessing.rebuild_values(adata)   # After the fix
+    totals_before = np.asarray(raw.expm1().sum(axis=1)).ravel()   # Undo log1p once, as if both batches were stored alike
+    totals_after = np.asarray(values.expm1().sum(axis=1)).ravel()
+    per_cell_totals = []
+    for batch in preprocessing.BATCHES:
+        is_batch = batch_all == batch
+        per_cell_totals.append([
+            np.median(totals_before[is_batch]),
+            totals_after[is_batch].min(),
+            totals_after[is_batch].max(),
+        ])
+
+    is_MA_week_0 = (state_all == "MA") & (weeks_all == 0)
+    is_ss2 = batch_all == "ss2"
+    gene_columns = adata.raw.var_names.get_indexer(genes)
+    ss2_minus_ss3 = {}
+    for name, matrix in [("before", raw), ("after", values)]:
+        gene_values = matrix[:, gene_columns].toarray()
+        ss2_minus_ss3[name] = (
+            gene_values[is_MA_week_0 & is_ss2].mean(axis=0) - gene_values[is_MA_week_0 & ~is_ss2].mean(axis=0)
+        )
+
+    # Step 5. Cells per group of week, state, batch and gate, in the state order MA, T, MU
+    groups = cell_labels.assign(
         week=weeks,
         state=pd.Categorical(states, categories=preprocessing.STATES),
     )
@@ -69,13 +149,13 @@ def run_real_data_summary(number_of_bins=30):
         .reset_index(name="cells")
     )
     assert cell_counts["cells"].sum() == len(X), "every cell must be in exactly one group"
-    for batch in ["ss2", "ss3"]:
-        is_batch = (side_table["batch"] == batch).to_numpy()
+    for batch in preprocessing.BATCHES:
+        is_batch = (cell_labels["batch"] == batch).to_numpy()
         table = pd.crosstab(states[is_batch], weeks[is_batch])
         table = table.reindex(index=preprocessing.STATES, columns=range(4), fill_value=0)
         print(f"cells in {batch} (rows MA, T, MU; columns week 0-3):\n", table.to_numpy())
 
-    # Steps 3 and 4. Per gene: shared bins, then the cells of each state in each bin and at exactly 0
+    # Steps 6 and 7. Per gene: shared bins, then the cells of each state in each bin and at exactly 0
     bin_edges = np.zeros((len(genes), number_of_bins + 1))
     bin_counts = np.zeros((len(genes), len(preprocessing.STATES), number_of_bins), dtype=int)
     zero_counts = np.zeros((len(genes), len(preprocessing.STATES)), dtype=int)
@@ -89,7 +169,7 @@ def run_real_data_summary(number_of_bins=30):
             zero_counts[k, j] = np.sum(values == 0)
     assert np.array_equal(bin_counts.sum(axis=2)[0], [np.sum(states == state) for state in preprocessing.STATES])
 
-    # Step 5. Save everything the figures need
+    # Step 8. Save everything the figures need
     path = save_results(
         RESULTS_DIR,
         "real_data_summary",
@@ -98,6 +178,39 @@ def run_real_data_summary(number_of_bins=30):
             "states": preprocessing.STATES,
             "weeks": sorted(preprocessing.DAY_TO_WEEK.values()),
             "genes": genes,
+            "cells_per_week": {
+                "rows": counts.index.tolist(),
+                "columns": [f"week {week} ({day})" for day, week in preprocessing.DAY_TO_WEEK.items()] + ["total"],
+                "counts": counts.to_numpy(),
+            },
+            "cells_per_batch": {
+                "state": counts_per_batch.index.get_level_values(0).tolist(),
+                "batch": counts_per_batch.index.get_level_values(1).tolist(),
+                "columns": [f"week {week} ({day})" for day, week in preprocessing.DAY_TO_WEEK.items()] + ["total"],
+                "counts": counts_per_batch.to_numpy(),
+            },
+            "read_me_genes": {
+                "rows": ["T (cluster 2)", "MU (mural cells)"],
+                "columns": ["genes in the read-me", "in adata.raw", "in adata.X"],
+                "counts": genes_per_list,
+                "not_in_file": genes_not_in_file,
+            },
+            "per_cell_totals": {
+                "rows": preprocessing.BATCHES,
+                "columns": [
+                    "before: median per-cell total",
+                    "after: smallest per-cell total",
+                    "after: largest per-cell total",
+                ],
+                "values": per_cell_totals,
+            },
+            "ss2_minus_ss3": {
+                "cells_used": "MA cells of week 0",
+                "ss2_cells": np.sum(is_MA_week_0 & is_ss2),
+                "ss3_cells": np.sum(is_MA_week_0 & ~is_ss2),
+                "before": ss2_minus_ss3["before"],
+                "after": ss2_minus_ss3["after"],
+            },
             "cell_counts": cell_counts.to_dict("records"),
             "histograms": {
                 "number_of_bins": number_of_bins,
@@ -110,5 +223,124 @@ def run_real_data_summary(number_of_bins=30):
     print("saved", path)
 
 
+def fit_and_save_real_data_model(number_of_random_starts=20, max_iterations=2000, seed=0):
+    """
+    Fit the population model to the real cells: all 2175 MA, T and MU cells, their 46 gene values
+    and their week. The fit never sees the labels, the batch or the gate (cell_labels).
+
+        Step 1. Read the data file and turn it into X and weeks (cells_to_arrays).
+        Step 2. EM from the Householder start and number_of_random_starts random starts
+                (fit_from_several_starts); the best fit is the one with the highest final l.
+        Step 3. Put the states of every fit in the order MA (a), MA (b), MU (order_fitted_states):
+                the state highest on the MU genes last, the other two by the cells they hold, most first.
+                No state is named T: the T genes are about equally high in all three fitted states.
+        Step 4. Best fit: the modelled proportions p_t = pi A^t, and the observed soft proportions
+                (the responsibilities of each week's cells, summed, divided by the cells in that week).
+        Step 5. Save.
+
+    Parameters
+    ----------
+    number_of_random_starts: int, random starts besides the Householder start (default 20, as for the toy)
+    max_iterations:          int, upper limit on EM iterations per start (default 2000, as for the toy)
+    seed:                    int, seeds k-means and every random start
+
+    Returns
+    -------
+    None; writes results/real_data_fit.json with
+        number_of_random_starts, max_iterations, seed, genes, cells_per_week
+        state_names: FITTED_STATE_NAMES, the order of the states in every fit
+        fits:        one per start: start, pi, A, means, variances, log_likelihoods
+        best_index:  position in fits of the fit with the highest final l
+        best:        proportions (p_t) and soft_proportions of the best fit, (weeks, states)
+    """
+    print(f"Real-data fit: Householder start + {number_of_random_starts} random starts, "
+          f"max_iterations={max_iterations}")
+    random_generator = np.random.default_rng(seed)
+
+    # Step 1. The arrays the fit gets; the cell labels are not used
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", message="Transforming to str index")  # anndata note on reading the file
+        adata = anndata.read_h5ad(preprocessing.DATA_PATH)
+    X, weeks, _ = preprocessing.cells_to_arrays(adata, preprocessing.MARKER_GENES)
+    number_of_weeks = len(preprocessing.DAY_TO_WEEK)
+    cells_per_week = np.bincount(weeks, minlength=number_of_weeks)   # 177, 505, 592, 901
+
+    # Step 2. EM from the Householder start and the random starts
+    fits, best_index = starting_values.fit_from_several_starts(
+        X,
+        weeks,
+        len(preprocessing.STATES),
+        number_of_weeks,
+        number_of_random_starts,
+        random_generator,
+        max_iterations,
+    )
+
+    # Step 3. Put the states of every fit in the order MA (a), MA (b), MU
+    mu_gene_columns = [preprocessing.MARKER_GENES.index(gene) for gene in preprocessing.MU_MARKER_GENES]
+    for fit in fits:
+        r, _ = population_model.e_step(
+            X,
+            weeks,
+            number_of_weeks,
+            fit["pi"],
+            fit["A"],
+            fit["means"],
+            fit["variances"],
+        )
+        fit["pi"], fit["A"], fit["means"], fit["variances"] = population_model.order_fitted_states(
+            fit["pi"],
+            fit["A"],
+            fit["means"],
+            fit["variances"],
+            r.sum(axis=0),   # Soft number of cells in each state, all weeks together
+            mu_gene_columns,
+        )
+    best = fits[best_index]
+
+    # Step 4. Best fit: modelled p_t, and observed soft proportions from its responsibilities
+    proportions_best = population_model.get_proportions(best["pi"], best["A"], number_of_weeks)
+    r_best, _ = population_model.e_step(
+        X,
+        weeks,
+        number_of_weeks,
+        best["pi"],
+        best["A"],
+        best["means"],
+        best["variances"],
+    )
+    soft_proportions_best = population_model.soft_counts(r_best, weeks, number_of_weeks) / cells_per_week[:, None]
+
+    print("start        iterations   l start -> l final")
+    for k, fit in enumerate(fits):
+        log_likelihoods = fit["log_likelihoods"]
+        print(f"{k:>2} {fit['start']:<11} {len(log_likelihoods) - 1:>10}   "
+              f"{log_likelihoods[0]:>10.2f} -> {log_likelihoods[-1]:>10.2f}"
+              f"{'   <- best' if k == best_index else ''}")
+    print("best fit A, rows from and columns to", FITTED_STATE_NAMES, ":\n", best["A"].round(3))
+
+    # Step 5. Save
+    path = save_results(
+        RESULTS_DIR,
+        "real_data_fit",
+        {
+            "number_of_random_starts": number_of_random_starts,
+            "max_iterations": max_iterations,
+            "seed": seed,
+            "genes": preprocessing.MARKER_GENES,
+            "cells_per_week": cells_per_week,
+            "state_names": FITTED_STATE_NAMES,
+            "fits": fits,
+            "best_index": best_index,
+            "best": {
+                "proportions": proportions_best,
+                "soft_proportions": soft_proportions_best,
+            },
+        },
+    )
+    print("saved", path)
+
+
 if __name__ == "__main__":
-    run_real_data_summary()
+    compute_and_save_real_data_summary()
+    fit_and_save_real_data_model()
