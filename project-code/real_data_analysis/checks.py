@@ -1,7 +1,8 @@
 """
 Checks for preprocessing.py on adata_final.h5ad: the arrays the fit gets, and the saved summary.
 Skipped if the data file is not on this computer.
-Also a check of order_fitted_states (model/population_model.py) on a hand-made fit, which needs no data file.
+Also checks that need no data file: order_fitted_states (model/population_model.py) on a hand-made fit, and the
+fit of pi, A to counts (fit_pi_A_to_counts_from_several_starts in model/starting_values.py) on hand-made counts.
 Run after changing preprocessing.py, from real_data_analysis/:  ../../.venv/bin/python checks.py
 """
 import warnings
@@ -13,7 +14,7 @@ import pandas as pd
 
 import experiments     # experiments.RESULTS_DIR
 import preprocessing   # preprocessing.MARKER_GENES, preprocessing.cells_to_arrays, ...
-from model import population_model
+from model import population_model, starting_values
 from model.utils import load_results
 
 
@@ -168,7 +169,50 @@ def run_state_order_checks():
     print("order_fitted_states puts all 6 orderings back in the order: most cells, fewer cells, marked")
 
 
+def run_label_count_fit_checks():
+    """
+    fit_pi_A_to_counts_from_several_starts (model/starting_values.py) on counts made from a hand-made
+    pi, A, with 10^6 cells per week, so that the counts are the exact proportions p_t = pi A^t:
+        1. Shares that change a lot from week to week: pi and A come back.
+        2. Shares that hardly change (A close to the identity, as in the real data): the fitted p_t
+           equal the exact ones, but A does not have to come back, because many A give almost the
+           same shares. Its largest error is printed.
+    Then resample_counts_per_week: every week keeps its number of cells.
+    """
+    pi = np.array([0.7, 0.2, 0.1])
+    A_changing = np.array([
+        [0.5, 0.3, 0.2],
+        [0.1, 0.6, 0.3],
+        [0.3, 0.1, 0.6],
+    ])
+    A_close_to_identity = np.array([
+        [0.90, 0.04, 0.06],
+        [0.10, 0.80, 0.10],
+        [0.20, 0.10, 0.70],
+    ])
+    for name, A in [("shares that change a lot", A_changing), ("shares that hardly change", A_close_to_identity)]:
+        proportions = population_model.get_proportions(pi, A, 4)
+        fits, best_index = starting_values.fit_pi_A_to_counts_from_several_starts(
+            1e6 * proportions,
+            10,
+            np.random.default_rng(0),
+        )
+        best = fits[best_index]
+        proportions_fit = population_model.get_proportions(best["pi"], best["A"], 4)
+        A_error = np.abs(best["A"] - A).max()
+        assert np.allclose(proportions_fit, proportions, atol=1e-4)
+        if A is A_changing:
+            assert np.allclose(best["pi"], pi, atol=1e-4) and A_error < 1e-4
+        print(f"fit to exact counts, {name}: fitted p_t equal the exact p_t; largest error in A {A_error:.4f}")
+
+    counts = np.array([[144, 3, 30], [409, 8, 88]])
+    resampled = population_model.resample_counts_per_week(counts, np.random.default_rng(0))
+    assert np.array_equal(resampled.sum(axis=1), counts.sum(axis=1))
+    print("resample_counts_per_week keeps the number of cells of every week")
+
+
 if __name__ == "__main__":
     run_real_data_checks()
     run_state_order_checks()
+    run_label_count_fit_checks()
     print("all real-data checks passed")

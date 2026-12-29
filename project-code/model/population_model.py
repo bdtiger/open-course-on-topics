@@ -449,6 +449,85 @@ def fit_population_model(
     return pi, A, means, variances, log_likelihoods
 
 
+def fit_pi_A_to_counts(counts, pi, A, max_iterations=500, tolerance=1e-9):
+    """
+    Fit pi and A of p_t = pi A^t to known numbers of cells in each state in each week, without genes:
+    repeat update_pi_A until Q improves by less than tolerance. With known counts n_t[j],
+
+        Q(pi, A) = sum_t sum_j n_t[j] log p_t[j]
+
+    is the log-likelihood of the counts (each week one multinomial draw of its cells, up to a constant),
+    so the result is the maximum-likelihood pi, A. It is the pi, A part of the M-step of
+    fit_population_model, with counts that are known instead of soft counts from an E-step.
+
+    in five steps (numbered in the code below):
+
+        0. Q_0 of the starting values                  expected_log_weights
+        then in each iteration k = 1, 2, ...:
+        1. pi, A that raise Q                          update_pi_A (numerical)
+        2. Q_k of the new pi, A
+        3. check Q_k >= Q_{k-1}                        update_pi_A keeps a step only if Q went up
+        4. stop if Q_k - Q_{k-1} < tolerance
+
+    Parameters
+    ----------
+    counts:         (W, N) number of cells in each state in each week
+    pi:             (N,) starting initial state proportions; no entry exactly 0 (log pi is taken)
+    A:              (N, N) starting transition probabilities; no entry exactly 0 (log A is taken)
+    max_iterations: int, upper limit on calls of update_pi_A
+    tolerance:      float, stop when Q improves by less than this
+
+    Returns
+    -------
+    pi:       (N,) fitted initial state proportions
+    A:        (N, N) fitted transition probabilities
+    q_values: list of float, Q of the start, then one per iteration; never decreasing
+    """
+    # Step 0. Q of the starting values
+    q_values = [expected_log_weights(pi, A, counts)]
+
+    for _ in range(max_iterations):
+        # Step 1. New pi, A (kept only if Q went up)
+        pi, A = update_pi_A(counts, pi, A)
+
+        # Step 2. Q of the new pi, A
+        q_values.append(expected_log_weights(pi, A, counts))
+
+        # Step 3. Q never decreases
+        improvement = q_values[-1] - q_values[-2]
+        assert improvement >= 0, f"Q went down by {-improvement:.3g} in iteration {len(q_values) - 1}"
+
+        # Step 4. Converged
+        if improvement < tolerance:
+            break
+
+    return pi, A, q_values
+
+
+def resample_counts_per_week(counts, random_generator):
+    """
+    Bootstrap sample of the counts: in each week, draw as many cells as were measured, each one in
+    state j with the observed share of state j in that week (one multinomial draw per week). This is
+    the same as drawing the week's cells again with replacement. Fitting pi, A to many such samples
+    shows how much A changes with the cells that happened to be measured.
+
+    Parameters
+    ----------
+    counts:           (W, N) number of cells in each state in each week
+    random_generator: numpy Generator
+
+    Returns
+    -------
+    resampled: (W, N) resampled counts; row t sums to the same number of cells as row t of counts
+    """
+    counts = np.asarray(counts)
+    resampled = np.zeros(counts.shape)
+    for t, week_counts in enumerate(counts):
+        number_of_cells = int(week_counts.sum())
+        resampled[t] = random_generator.multinomial(number_of_cells, week_counts / number_of_cells)
+    return resampled
+
+
 def match_states(pi, A, means, variances, means_reference):
     """
     Put the fitted states in the order of the reference states. EM numbers its states in an

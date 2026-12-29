@@ -1,0 +1,285 @@
+\documentclass[10pt,a4paper]{article}
+
+\usepackage[margin=1.5cm,top=1.2cm,bottom=1.2cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{mathptmx}
+\usepackage{microtype}
+\emergencystretch=1.5em
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{fancyhdr}
+\usepackage[nobottomtitles*]{titlesec}
+\renewcommand{\bottomtitlespace}{0.04\textheight}
+\titlespacing*{\section}{0pt}{7pt}{3pt}
+\titleformat*{\section}{\normalsize\bfseries\color{navy}}
+\usepackage{float}   % [H]: keep a table right after the sentence that explains it; loaded before hyperref
+\usepackage[colorlinks=true,linkcolor=black,urlcolor=blue!60!black]{hyperref}
+\usepackage{graphicx}
+
+% ---------- Report information (edit here) ----------
+\newcommand{\myname}{Arnab Kumar Ghosh}
+\newcommand{\reporttitle}{Real Data: Fit Results}
+\newcommand{\projecttitle}{Discrete State-Space Models and Expectation-Maximization for Cell-State Trajectories}
+\newcommand{\supervisor}{Prashant Singh}
+\newcommand{\reportdate}{\today}
+% ----------------------------------------------------
+
+\definecolor{navy}{RGB}{31,56,100}
+\setlist{nosep, leftmargin=1.4em}
+\setlength{\parskip}{2pt}
+\AtBeginDocument{\setlength{\abovedisplayskip}{4pt}\setlength{\belowdisplayskip}{4pt}}
+\setlength{\parindent}{0pt}
+
+\pagestyle{fancy}
+\fancyhf{}
+\rhead{\small Real data: fit results}
+\cfoot{\small\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+
+\begin{document}
+
+% ---------- Title block ----------
+\begin{center}
+  {\Large\bfseries\textcolor{navy}{\reporttitle}}\\[2pt]
+  {\projecttitle}\\[3pt]
+  {\small \myname\ \textperiodcentered\ Supervisor: \supervisor\ \textperiodcentered\ MSc Computer Science, Uppsala University \textperiodcentered\ \reportdate}
+\end{center}
+\vspace{-2pt}
+\hrule
+\vspace{4pt}
+
+% ---------- Overview ----------
+\section*{Overview}
+Since the last report (\emph{Real data: findings and questions}), I wrote the code that turns the data file into the input of the model, checked it, and fitted the model to the real cells. The main result is a problem and its fix:
+\begin{itemize}
+  \item Fitted to the genes, the model does \textbf{not find a T state}. It splits the macrophages (MA) in two and puts most T cells with the mural cells (MU) (Section~\ref{sec:genefit}).
+  \item Three things in the data hide T: the genes, the many zeros, and the two batches (Section~\ref{sec:why}). I tested several fixes; none gives T a state of its own (Section~\ref{sec:tried}).
+  \item So I fitted $\pi$ and $A$ to the number of MA, T and MU cells per week given by the labels (Section~\ref{sec:fix}). Now T is in the model: about 2\,\% of the MA cells become T each week, and T cells stay T (Section~\ref{sec:results}).
+\end{itemize}
+Section~\ref{sec:data} repeats the cell counts of the last report; all numbers in this report refer to them.
+Progress on the next steps of the last report:
+\begin{enumerate}
+  \item Loading code (scale fix, 2175 cells, 46 genes, day $\to$ week) and its checks: \textbf{done}.
+  \item Fit from many starts: \textbf{done} (21 starts on the genes, 51 starts on the label counts).
+  \item Validation: fitted against observed shares, stability of $A$ over resampled cells, and fitted states against the labels (Section~\ref{sec:genefit}): \textbf{done}. Held-out log-likelihood and the gene-by-gene comparison: \textbf{not yet}.
+\end{enumerate}
+
+% ---------- 1 ----------
+\section{The data}
+\label{sec:data}
+
+The data are the same as in the last report: the 2175 cells of \texttt{adata\_final.h5ad} that are labelled MA, T or MU, with the four days as weeks 0 to 3 (healthy, day 7, day 14, day 21). Table~\ref{tab:cells} and Figure~\ref{fig:cells} are copied from the last report (Table~2 and Figure~1).
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+ & Week 0 (healthy) & Week 1 (day 7) & Week 2 (day 14) & Week 3 (day 21) & Total \\
+\midrule
+MA & 144 \ (83 / 61) & 409 \ (0 / 409) & 502 \ (0 / 502) & 718 \ (588 / 130) & 1773 \\
+T  & 3 \ (2 / 1) & 8 \ (0 / 8) & 11 \ (0 / 11) & 65 \ (64 / 1) & 87 \\
+MU & 30 \ (13 / 17) & 88 \ (0 / 88) & 79 \ (0 / 79) & 118 \ (99 / 19) & 315 \\
+\midrule
+All & 177 \ (98 / 79) & 505 \ (0 / 505) & 592 \ (0 / 592) & 901 \ (751 / 150) & 2175 \\
+\bottomrule
+\end{tabular}
+\caption{Cells per state and week. In brackets: ss2 / ss3.}
+\label{tab:cells}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{figures/real_data_cells_per_week.pdf}
+\caption{Left three panels: cells per week (H = healthy), split by batch; the number above a bar is the total. Right: T as a share of all macrophages (MA + T), per batch; ss2 has no cells on day 7 and 14.}
+\label{fig:cells}
+\end{figure}
+
+% ---------- 2 ----------
+\section{Fit to the genes: no T state}
+\label{sec:genefit}
+
+\textbf{What the model gets and gives back.} The model gets all 2175 MA, T and MU cells, their values on the 46 genes and their week. It does not see the labels. The number of states is set before the fit: three, because we expect MA, T and MU. EM does not choose how many states there are; it only chooses which cells go in each state. EM ran from the Householder start and 20 random starts. The best fit gives back three states without names: state 1, 2 and 3.
+
+\textbf{How the states got their names.} The model never knows what a state is; it only groups cells. I named the three states after the fit, in two steps:
+\begin{enumerate}
+  \item The state with the highest mean on the 25 MU genes is called MU (1.76, against 0.04 and 0.08 in the other two; Table~\ref{tab:genefit_genes}).
+  \item The other two states are compared with the lab's labels (Section~\ref{sec:data}): each cell is put in its most likely state, and its label is read from the data file. In both states, 98\,\% of the cells are labelled MA, so both are called MA: MA (a) is the bigger one (1236 cells) and MA (b) the smaller one (524 cells).
+\end{enumerate}
+The labels are used only for this check, not in the fit.
+
+\textbf{The fit's $A$.} Table~\ref{tab:genefit_A} gives $A$ of this fit, in the same form as Table~\ref{tab:A} of the fit to the label counts (Section~\ref{sec:results}). Its rows and columns are MA (a), MA (b) and MU. There is no T row or column, because the fit has no T state, so this $A$ says nothing about how many MA cells become T. The numbers cannot be read as cell moves either: MU $\to$ MA (b) $= 1$ would mean that every MU cell becomes a macrophage within a week. There are no ranges, because no bootstrap was run for this fit.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{@{}lccc@{}}
+\toprule
+From $\backslash$ To & MA (a) & MA (b) & MU \\
+\midrule
+MA (a) & 0.571 & 0.086 & 0.342 \\
+MA (b) & 1 & 0 & 0 \\
+MU & 0 & 1 & 0 \\
+\bottomrule
+\end{tabular}
+\caption{$A$ fitted to the genes: the share of the cells of each state that move to each state in one week. There is no T row or column, because the fit has no T state.}
+\label{tab:genefit_A}
+\end{table}
+
+\textbf{What separates MA (a) and MA (b).} MA (a) holds the MA cells that are exactly 0 on 20 of the 25 MU genes. On these genes the model gives MA (a) the smallest variance it allows (0.001), so these cells fit it very well. MA (b) holds MA cells with small values on some of the same genes. For example, the mean of Rgs5 is 0.00 in MA (a), 0.18 in MA (b) and 3.35 in MU; the mean of Acta2 is 0.00, 0.13 and 2.19. So MA (a) and MA (b) are not two known kinds of macrophage: they are the same MA cells, split by their zeros (Section~\ref{sec:why}, point 2).
+
+\textbf{Why no state is T.} The 87 T cells are in the data, but they are spread over all three states: 20 are in MA (a), 12 in MA (b) and 55 in MU (by the same check as above). Table~\ref{tab:genefit_genes} gives the mean value of each gene list in each state. The MU genes are high in one state only, so that state is MU. The T genes are about equally high in all three states, so none of them stands out as T. We expected one of the three states to be T; EM used that place to split MA in two instead, because that raises the likelihood more.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{@{}lrr@{}}
+\toprule
+Model state & Mean of the 25 MU genes & Mean of the 21 T genes \\
+\midrule
+MA (a) & 0.04 & 1.27 \\
+MA (b) & 0.08 & 1.33 \\
+MU & 1.76 & 1.21 \\
+\bottomrule
+\end{tabular}
+\caption{Mean gene value in each model state.}
+\label{tab:genefit_genes}
+\end{table}
+
+A missing T state matters because T is the group the paper is about: ``a macrophage-toward-mural cell switch of a subpopulation of macrophages'' (Amoedo et al.\ 2024, abstract).
+
+% ---------- 3 ----------
+\section{Why the model misses T}
+\label{sec:why}
+
+\textbf{1. The genes mark T weakly.} On 17 of the read-me's 21 T genes, T cells are \emph{lower} than MA, not higher (for example Tpt1, Ubb and Gapdh). The paper describes T by two changes at once: mural genes go up and macrophage genes go down (Results, p.~689). The 46 genes contain almost none of the ``down'' genes.
+
+\textbf{2. The zeros.} Many genes are exactly 0 in many cells. A state that collects such cells can make its variance on those genes very small, and then it fits those cells very well. EM prefers such a state to a T state.
+
+\textbf{3. The batches.} ss2 and ss3 are two lab methods, and they give different values for the same kind of cell. For healthy MA cells, Tpt1 is 2.70 lower in ss2 than in ss3, while T is only 1.16 lower than MA. So the difference between the batches is bigger than the difference between T and MA, and EM separates the batches first.
+
+% ---------- 4 ----------
+\section{What I tried}
+\label{sec:tried}
+
+These are test runs, not part of the project code. All use three free states unless stated otherwise.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{@{}p{0.42\textwidth}p{0.52\textwidth}@{}}
+\toprule
+Change & Result \\
+\midrule
+Add the 13 genes the paper names (59 genes) & MA split by its zeros; no T state \\
+Also raise the variance floor from 0.001 to 0.1 & MA split by batch (all 671 ss2 MA cells in one state); no T state \\
+Correct the batch first (ComBat, Johnson et al.\ 2007) & Batch difference gone; still no T state: 56 T cells share a state with 339 MA cells \\
+Four or five states & A T-like state with about 53 T cells and 135 MA cells \\
+Start EM from the labels & EM moves away from T, to a lower log-likelihood \\
+\bottomrule
+\end{tabular}
+\caption{Fixes tested on the fit to the genes.}
+\label{tab:tried}
+\end{table}
+
+What this shows: after the batch correction, the T cells look like a part of MA on these genes. They are only 4\,\% of the cells, so splitting MA raises the likelihood more than giving T a state of its own.
+
+% ---------- 5 ----------
+\section{The fix: fit \texorpdfstring{$\pi$}{pi} and \texorpdfstring{$A$}{A} to the label counts}
+\label{sec:fix}
+
+The labels are themselves a grouping of the cells by their genes, made after batch correction. In Chiara's script \nolinkurl{2025_Integration_of_SS2_and_SS3_v1.ipynb}:
+\begin{enumerate}
+  \item ss2 and ss3 are joined with Scanorama, which uses only the cells of each batch, not their labels;
+  \item the cells are grouped by Leiden clustering on the corrected data;
+  \item the groups are named; T is Leiden cluster 13.
+\end{enumerate}
+So the number of MA, T and MU cells per week (Table~\ref{tab:cells}) is a count of cells by their genes, with the batch difference taken out, and made with all highly variable genes, not only 46.
+
+The model stays $p_t = \pi A^t$. With the counts $n_t[j]$ known, $\pi$ and $A$ maximise the log-likelihood of the counts,
+\[
+  Q(\pi, A) = \sum_{t=0}^{3} \sum_{j} n_t[j] \log p_t[j], \qquad p_t = \pi A^t .
+\]
+This is the $\pi, A$ part of the M-step that EM already uses, with counts that are known instead of estimated, so no new optimiser was needed. The fit starts from the Householder start and 50 random starts. To see how well the counts fix each entry of $A$, I drew the cells of each week again 100 times (bootstrap) and refitted each time.
+
+% ---------- 6 ----------
+\section{Results}
+\label{sec:results}
+
+The best fit gives $\pi = (0.807,\ 0.008,\ 0.186)$ for MA, T, MU, and the $A$ in Table~\ref{tab:A}. 29 of the 51 starts reach the same best fit.
+
+\begin{table}[!htb]
+\centering
+\small
+\begin{tabular}{@{}lccc@{}}
+\toprule
+From $\backslash$ To & MA & T & MU \\
+\midrule
+MA & 0.946 \ (0.82--0.98) & 0.020 \ (0.00--0.02) & 0.034 \ (0.00--0.18) \\
+T  & 0 \ (always 0) & 1 \ (always 1) & 0 \ (always 0) \\
+MU & 0.287 \ (0.10--0.90) & 0 \ (0.00--0.13) & 0.713 \ (0.00--0.90) \\
+\bottomrule
+\end{tabular}
+\caption{$A$ fitted to the label counts: the share of cells that move in one week. In brackets: 5th to 95th percentile over 100 bootstrap refits.}
+\label{tab:A}
+\end{table}
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=\textwidth]{figures/real_data_fitted_against_observed_label_shares.pdf}
+\caption{Share of each week's cells in each state: observed from the labels (dots) and fitted $p_t = \hat\pi \hat A^t$ (line). Each panel has its own y-axis.}
+\label{fig:shares}
+\end{figure}
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=0.6\textwidth]{figures/real_data_label_count_A_with_bootstrap_ranges.pdf}
+\caption{Each entry of $A$ (dot) with its bootstrap range (bar). A short bar means the counts fix that entry well.}
+\label{fig:A}
+\end{figure}
+
+\textbf{What the results say:}
+\begin{itemize}
+  \item \textbf{Few MA cells become T:} about 2\,\% per week (range 0 to 2.4\,\%).
+  \item \textbf{T cells do not go back:} T $\to$ T is 1 in the best fit and in all 100 refits. This means ``no sign that T cells leave''; it is not a measured 100\,\%.
+  \item Both agree with the paper's macrophage-toward-mural switch.
+\end{itemize}
+
+\textbf{What the results do not say:}
+\begin{itemize}
+  \item \textbf{The MU row.} MU $\to$ MA can be anywhere from 0.10 to 0.90 (Figure~\ref{fig:A}), so the data cannot tell. The best fit's 0.29 should not be read as mural cells turning into macrophages.
+  \item \textbf{Why:} $A$ is read from how the shares change from week to week, and here they hardly change (MA: 81, 81, 85 and 80\,\%). On made-up counts whose shares change a lot, the same code finds the true $A$ exactly; when the shares hardly change, many $A$ fit equally well. This is the problem raised in question 3 of the last report.
+\end{itemize}
+
+% ---------- 7 ----------
+\section{Limits}
+
+\begin{itemize}
+  \item \textbf{T does not grow steadily.} One fixed $A$ makes T grow steadily, but the T share is flat for three weeks (1.7, 1.6, 1.9\,\%) and then jumps to 7.2\,\% (Figure~\ref{fig:shares}). So the fit is too high on day 14 (4.0\,\%) and too low on day 21 (5.6\,\%).
+  \item \textbf{The jump on day 21 comes from ss2.} 64 of the 65 T cells on day 21 are ss2 cells (Table~\ref{tab:cells}), and 32 of them come from a gate that was sorted only on day 21 in ss2 (last report, finding 3). In ss3, T stays between 0.8 and 2.1\,\% of all macrophages (MA + T) in every week (Figure~\ref{fig:cells}, right).
+  \item \textbf{Sorting.} The cells were sorted in fixed numbers per gate, so the shares are partly set by the lab.
+  \item \textbf{The states come from the labels.} The model no longer finds them itself; the fit to the genes (Section~\ref{sec:genefit}) is kept as the first result.
+\end{itemize}
+
+% ---------- 8 ----------
+\section{Questions}
+
+\begin{enumerate}
+  \item \textbf{States from the labels.} Is it OK to fit $\pi$ and $A$ to the label counts, and to keep the fit to the genes (no T state) as the first result in the report?
+  \item \textbf{The jump on day 21.} It comes from ss2, and half of it from a gate sorted only on day 21. As decided, the batch is not part of the model. I plan to report the jump as a limitation. Is that enough?
+  \item \textbf{The MU row.} The data do not fix it. As decided, all nine entries of $A$ stay free. I plan to show the MU row with its bootstrap range and say that the data do not determine it. Is that OK?
+\end{enumerate}
+
+% ---------- 9 ----------
+\section{Next steps}
+
+\begin{enumerate}
+  \item With your answers: write the real-data part of the final report (the problem, the tests, the fix and the results).
+  \item Finish the validation of the fit to the genes: fitted states against the labels as a figure, held-out log-likelihood, and the gene-by-gene comparison.
+\end{enumerate}
+
+\end{document}

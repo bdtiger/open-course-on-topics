@@ -341,6 +341,145 @@ def fit_and_save_real_data_model(number_of_random_starts=20, max_iterations=2000
     print("saved", path)
 
 
+def fit_and_save_label_count_model(
+    number_of_random_starts=50,
+    number_of_bootstrap_samples=100,
+    random_starts_per_bootstrap_sample=10,
+    seed=0,
+):
+    """
+    Fit pi and A of p_t = pi A^t to the number of MA, T and MU cells in each week given by the cell
+    labels, without the genes. The labels come from the lab's clustering of the cells by their genes
+    after batch correction; the fit to the genes (fit_and_save_real_data_model) found no T state.
+
+        Step 1. Read the data file; count the cells of each state in each week from the labels: all
+                cells, and per batch.
+        Step 2. Fit pi, A from the Householder start and number_of_random_starts random starts
+                (fit_pi_A_to_counts_from_several_starts); the best fit is the one with the highest final Q.
+        Step 3. Best fit: the fitted p_t; the highest Q possible (every p_t equal to the observed
+                shares); the number of starts that end within 0.001 of the best Q, and the largest
+                difference in an entry of A between them and the best fit.
+        Step 4. Bootstrap: number_of_bootstrap_samples times, draw the cells of every week again
+                (resample_counts_per_week) and refit (Householder start + random_starts_per_bootstrap_sample
+                random starts). Per entry of A: the 5th and the 95th percentile.
+        Step 5. Save.
+
+    Parameters
+    ----------
+    number_of_random_starts:            int, random starts besides the Householder start (default 50)
+    number_of_bootstrap_samples:        int, resampled count tables (default 100)
+    random_starts_per_bootstrap_sample: int, random starts per resampled table, besides the Householder start
+    seed:                               int, seeds every random start and every resampled table
+
+    Returns
+    -------
+    None; writes results/real_data_label_count_fit.json with
+        states, days, number_of_random_starts, number_of_bootstrap_samples,
+        random_starts_per_bootstrap_sample, seed
+        counts:           (weeks, states) cells of each state in each week, from the labels
+        counts_per_batch: {"ss2": (weeks, states), "ss3": (weeks, states)}
+        shares:           (weeks, states) counts divided by the cells of the week
+        fits:             one per start: start, pi, A, q_values
+        best_index:       position in fits of the fit with the highest final Q
+        best:             pi, A, proportions (p_t), q (final Q), highest_possible_q,
+                          starts_near_best, largest_A_difference_near_best
+        bootstrap:        A_samples (samples, states, states), A_5th_percentile, A_95th_percentile
+    """
+    print(f"Fit of pi, A to the label counts: Householder start + {number_of_random_starts} random starts, "
+          f"{number_of_bootstrap_samples} bootstrap samples")
+    random_generator = np.random.default_rng(seed)
+    number_of_weeks = len(preprocessing.DAY_TO_WEEK)
+
+    # Step 1. Cells of each state in each week from the labels; the gene values are not used
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", message="Transforming to str index")  # anndata note on reading the file
+        adata = anndata.read_h5ad(preprocessing.DATA_PATH)
+    _, weeks, cell_labels = preprocessing.cells_to_arrays(adata, preprocessing.MARKER_GENES)
+    states = cell_labels["state"].to_numpy()
+    batches = cell_labels["batch"].to_numpy()
+
+    def count_cells(is_counted):
+        table = pd.crosstab(weeks[is_counted], states[is_counted])
+        return table.reindex(index=range(number_of_weeks), columns=preprocessing.STATES, fill_value=0).to_numpy()
+
+    counts = count_cells(np.ones(len(states), dtype=bool))   # (weeks, states)
+    counts_per_batch = {batch: count_cells(batches == batch) for batch in preprocessing.BATCHES}
+    assert np.array_equal(sum(counts_per_batch.values()), counts), "the two batches must add up to all cells"
+    shares = counts / counts.sum(axis=1, keepdims=True)
+
+    # Step 2. Fit pi, A from the Householder start and the random starts
+    fits, best_index = starting_values.fit_pi_A_to_counts_from_several_starts(
+        counts,
+        number_of_random_starts,
+        random_generator,
+    )
+    best = fits[best_index]
+
+    # Step 3. Best fit: p_t, the highest Q possible, and the starts that end at the same Q
+    proportions_best = population_model.get_proportions(best["pi"], best["A"], number_of_weeks)
+    q_best = best["q_values"][-1]
+    highest_possible_q = np.sum(counts * np.log(shares))
+    fits_near_best = [fit for fit in fits if q_best - fit["q_values"][-1] < 1e-3]
+    largest_A_difference_near_best = max(np.abs(fit["A"] - best["A"]).max() for fit in fits_near_best)
+
+    # Step 4. Bootstrap: refit to resampled count tables
+    A_samples = []
+    for _ in range(number_of_bootstrap_samples):
+        resampled_counts = population_model.resample_counts_per_week(counts, random_generator)
+        bootstrap_fits, bootstrap_best_index = starting_values.fit_pi_A_to_counts_from_several_starts(
+            resampled_counts,
+            random_starts_per_bootstrap_sample,
+            random_generator,
+        )
+        A_samples.append(bootstrap_fits[bootstrap_best_index]["A"])
+    A_samples = np.array(A_samples)   # (samples, states, states)
+    A_5th_percentile = np.percentile(A_samples, 5, axis=0)
+    A_95th_percentile = np.percentile(A_samples, 95, axis=0)
+
+    print("cells per week (rows weeks 0-3, columns MA, T, MU):\n", counts)
+    print(f"best Q {q_best:.3f}, highest possible Q {highest_possible_q:.3f}; "
+          f"{len(fits_near_best)} of {len(fits)} starts within 0.001 of the best Q, "
+          f"largest difference in A between them {largest_A_difference_near_best:.4f}")
+    print("best fit A, rows from and columns to", preprocessing.STATES, ":\n", best["A"].round(3))
+    print("bootstrap 5th percentile of A:\n", A_5th_percentile.round(3))
+    print("bootstrap 95th percentile of A:\n", A_95th_percentile.round(3))
+
+    # Step 5. Save
+    path = save_results(
+        RESULTS_DIR,
+        "real_data_label_count_fit",
+        {
+            "states": preprocessing.STATES,
+            "days": list(preprocessing.DAY_TO_WEEK),
+            "number_of_random_starts": number_of_random_starts,
+            "number_of_bootstrap_samples": number_of_bootstrap_samples,
+            "random_starts_per_bootstrap_sample": random_starts_per_bootstrap_sample,
+            "seed": seed,
+            "counts": counts,
+            "counts_per_batch": counts_per_batch,
+            "shares": shares,
+            "fits": fits,
+            "best_index": best_index,
+            "best": {
+                "pi": best["pi"],
+                "A": best["A"],
+                "proportions": proportions_best,
+                "q": q_best,
+                "highest_possible_q": highest_possible_q,
+                "starts_near_best": len(fits_near_best),
+                "largest_A_difference_near_best": largest_A_difference_near_best,
+            },
+            "bootstrap": {
+                "A_samples": A_samples,
+                "A_5th_percentile": A_5th_percentile,
+                "A_95th_percentile": A_95th_percentile,
+            },
+        },
+    )
+    print("saved", path)
+
+
 if __name__ == "__main__":
     compute_and_save_real_data_summary()
     fit_and_save_real_data_model()
+    fit_and_save_label_count_model()

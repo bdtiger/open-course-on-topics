@@ -2,12 +2,13 @@
 Starting values for the population model's EM: a Householder start for A,
 random starts for pi and A, k-means starting Gaussians, and fit_from_several_starts, which fits
 from all of them and keeps the best. Shared by the toy and the real data.
+Also fit_pi_A_to_counts_from_several_starts: the same for pi, A alone, fitted to known counts.
 Shapes follow the conventions at the top of population_model.py.
 """
 import numpy as np
 from sklearn.cluster import KMeans
 
-from model.population_model import fit_population_model
+from model.population_model import fit_pi_A_to_counts, fit_population_model
 
 
 def householder_start(p0, p1, floor=0.01):
@@ -217,4 +218,73 @@ def fit_from_several_starts(
     # Step 4. Best fit = highest final l
     final_log_likelihoods = [fit["log_likelihoods"][-1] for fit in fits]
     best_index = int(np.argmax(final_log_likelihoods))
+    return fits, best_index
+
+
+def fit_pi_A_to_counts_from_several_starts(
+    counts,
+    number_of_random_starts,
+    random_generator,
+    max_iterations=500,
+    floor=0.01,
+):
+    """
+    Fit pi, A to known numbers of cells in each state in each week (fit_pi_A_to_counts) from several
+    starting values and keep every fit. The answer is the fit with the highest final Q.
+
+    in four steps (numbered in the code below):
+
+        1. Householder start: pi = the week-0 shares (entries below floor -> floor),
+           A = householder_start(week-0 shares, week-1 shares)
+        2. random starts, each: random pi, A (random_start)
+        3. fit_pi_A_to_counts from every start
+        4. best = the fit with the highest final Q
+
+    Parameters
+    ----------
+    counts:                  (W, N) number of cells in each state in each week
+    number_of_random_starts: int, number of random starts besides the Householder start
+    random_generator:        numpy Generator; seeds every random start
+    max_iterations:          int, upper limit on calls of update_pi_A per start
+    floor:                   smallest entry allowed in the Householder start's pi (log pi is taken)
+
+    Returns
+    -------
+    fits:       list of dicts, one per start (the Householder start first), each with keys
+                "start" ("householder" or "random"), "pi", "A" (fitted) and "q_values"
+                (Q of the start, then one per iteration)
+    best_index: int, position in fits of the fit with the highest final Q
+    """
+    counts = np.asarray(counts, dtype=float)
+    shares = counts / counts.sum(axis=1, keepdims=True)   # (W, N), row t is the observed p_t
+
+    # Step 1. Householder start from the shares of weeks 0 and 1
+    pi_householder = np.maximum(shares[0], floor)
+    pi_householder = pi_householder / pi_householder.sum()
+    starts = [("householder", pi_householder, householder_start(shares[0], shares[1]))]
+
+    # Step 2. Random starts
+    for _ in range(number_of_random_starts):
+        pi_random, A_random = random_start(counts.shape[1], random_generator)
+        starts.append(("random", pi_random, A_random))
+
+    # Step 3. Fit from every start
+    fits = []
+    for start, pi, A in starts:
+        pi, A, q_values = fit_pi_A_to_counts(
+            counts,
+            pi,
+            A,
+            max_iterations=max_iterations,
+        )
+        fits.append({
+            "start": start,
+            "pi": pi,
+            "A": A,
+            "q_values": q_values,
+        })
+
+    # Step 4. Best fit = highest final Q
+    final_q_values = [fit["q_values"][-1] for fit in fits]
+    best_index = int(np.argmax(final_q_values))
     return fits, best_index
