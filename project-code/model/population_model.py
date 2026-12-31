@@ -278,7 +278,26 @@ def expected_log_weights(pi, A, counts):
     return np.sum(counts * np.log(proportions))
 
 
-def negative_q_function(theta, counts):
+def set_fixed_zeros(A, fixed_zero):
+    """
+    A with the entries marked in fixed_zero set to exactly 0, each row divided by its new sum.
+
+    Parameters
+    ----------
+    A:          (N, N) transition probabilities
+    fixed_zero: (N, N) bool, True where the entry of A is held at 0; or None (nothing held)
+
+    Returns
+    -------
+    (N, N) transition probabilities
+    """
+    if fixed_zero is None:
+        return A
+    A = np.where(fixed_zero, 0.0, A)
+    return A / A.sum(axis=1, keepdims=True)
+
+
+def negative_q_function(theta, counts, fixed_zero=None):
     """
     The function that update_pi_A gives to scipy's minimize: -Q(pi, A) for the pi, A given by the
     free numbers theta, divided by the number of cells so that the optimiser sees numbers near 1.
@@ -289,12 +308,15 @@ def negative_q_function(theta, counts):
 
         softmax(v)_j = exp(v_j) / sum_k exp(v_k)
 
-    so any N + N^2 numbers give a valid pi and A (non-negative, rows sum to 1).
+    so any N + N^2 numbers give a valid pi and A (non-negative, rows sum to 1). An entry of A marked
+    in fixed_zero gets the number -inf, so its softmax weight is exp(-inf) = 0: it stays exactly 0,
+    whatever its number in theta.
 
     Parameters
     ----------
-    theta:  (N + N^2,) free numbers: log pi, then the rows of log A one after the other
-    counts: (W, N) soft counts n_t[j] from soft_counts
+    theta:      (N + N^2,) free numbers: log pi, then the rows of log A one after the other
+    counts:     (W, N) soft counts n_t[j] from soft_counts
+    fixed_zero: (N, N) bool, True where the entry of A is held at 0; or None (nothing held)
 
     Returns
     -------
@@ -302,11 +324,14 @@ def negative_q_function(theta, counts):
     """
     N = counts.shape[1]
     pi = softmax(theta[:N])
-    A = softmax(theta[N:].reshape(N, N), axis=1)
+    logits = theta[N:].reshape(N, N)
+    if fixed_zero is not None:
+        logits = np.where(fixed_zero, -np.inf, logits)   # exp(-inf) = 0: a held entry stays exactly 0
+    A = softmax(logits, axis=1)
     return -expected_log_weights(pi, A, counts) / np.sum(counts)
 
 
-def update_pi_A(counts, pi, A, max_iterations=50, probability_floor=1e-10):
+def update_pi_A(counts, pi, A, max_iterations=50, probability_floor=1e-10, fixed_zero=None):
     """
     M-step, part 2: new pi and A that raise Q. No closed form, because A
     appears as A^2 and A^3, so a numerical optimiser searches for them.
@@ -322,14 +347,17 @@ def update_pi_A(counts, pi, A, max_iterations=50, probability_floor=1e-10):
     Step 4 is needed only because of rounding: a softmax is never 0 on paper, but exp(-800) rounds
     to exactly 0 in floating point when an entry of A wants to be 0. Then log 0 = -inf in the next
     Step 1, the optimiser returns nan, Step 5 rejects it, and pi, A stay frozen for the rest of the fit.
+    Entries of A marked in fixed_zero are the exception: they are held at exactly 0 on purpose
+    (negative_q_function), and the floor does not refill them.
 
     Parameters
     ----------
     counts:            (W, N) soft counts n_t[j] from soft_counts
     pi:                (N,) current initial state proportions
-    A:                 (N, N) current transition probabilities
+    A:                 (N, N) current transition probabilities; 0 where fixed_zero is True
     max_iterations:    int, upper limit on optimiser iterations
-    probability_floor: smallest entry allowed in pi and A
+    probability_floor: smallest entry allowed in pi and A, except the held entries
+    fixed_zero:        (N, N) bool, True where the entry of A is held at 0; or None (nothing held)
 
     Returns
     -------
@@ -338,15 +366,17 @@ def update_pi_A(counts, pi, A, max_iterations=50, probability_floor=1e-10):
     """
     N = len(pi)
 
-    # Step 1. Starting free numbers from the current pi, A: log pi, then the rows of log A one after the other
-    theta_start = np.concatenate([np.log(pi), np.log(A).ravel()])
+    # Step 1. Starting free numbers from the current pi, A: log pi, then the rows of log A one after the other.
+    # A held entry is 0, so its log is -inf; any number will do there, because the softmax ignores it
+    A_for_log = A if fixed_zero is None else np.where(fixed_zero, 1.0, A)
+    theta_start = np.concatenate([np.log(pi), np.log(A_for_log).ravel()])
 
     # Step 2. Minimise -Q over theta.
     # jac="3-point": a numerical gradient precise enough for the flat T and MU rows of A
     result = minimize(
         negative_q_function,
         theta_start,
-        args=(counts,),
+        args=(counts, fixed_zero),
         method="L-BFGS-B",
         jac="3-point",
         options={"maxiter": max_iterations, "ftol": 1e-15, "gtol": 1e-12},
@@ -354,13 +384,18 @@ def update_pi_A(counts, pi, A, max_iterations=50, probability_floor=1e-10):
 
     # Step 3. Free numbers -> new pi, A: softmax for pi and for each row of A (as in negative_q_function)
     new_pi = softmax(result.x[:N])
-    new_A = softmax(result.x[N:].reshape(N, N), axis=1)
+    logits = result.x[N:].reshape(N, N)
+    if fixed_zero is not None:
+        logits = np.where(fixed_zero, -np.inf, logits)   # A held entry stays exactly 0
+    new_A = softmax(logits, axis=1)
 
-    # Step 4. No exact 0 in pi or A (as the floor in householder_start), then rows sum to 1 again
+    # Step 4. No exact 0 in pi or A (as the floor in householder_start), then rows sum to 1 again;
+    # the held entries go back to exactly 0
     new_pi = np.maximum(new_pi, probability_floor)
     new_pi = new_pi / new_pi.sum()
     new_A = np.maximum(new_A, probability_floor)
     new_A = new_A / new_A.sum(axis=1, keepdims=True)
+    new_A = set_fixed_zeros(new_A, fixed_zero)
 
     # Step 5. Keep the new pi, A only if Q went up
     if expected_log_weights(new_pi, new_A, counts) > expected_log_weights(pi, A, counts):
@@ -449,7 +484,7 @@ def fit_population_model(
     return pi, A, means, variances, log_likelihoods
 
 
-def fit_pi_A_to_counts(counts, pi, A, max_iterations=500, tolerance=1e-9):
+def fit_pi_A_to_counts(counts, pi, A, max_iterations=500, tolerance=1e-9, fixed_zero=None):
     """
     Fit pi and A of p_t = pi A^t to known numbers of cells in each state in each week, without genes:
     repeat update_pi_A until Q improves by less than tolerance. With known counts n_t[j],
@@ -462,12 +497,16 @@ def fit_pi_A_to_counts(counts, pi, A, max_iterations=500, tolerance=1e-9):
 
     in five steps (numbered in the code below):
 
-        0. Q_0 of the starting values                  expected_log_weights
+        0. the held entries of the start set to 0       set_fixed_zeros
+           Q_0 of the starting values                  expected_log_weights
         then in each iteration k = 1, 2, ...:
         1. pi, A that raise Q                          update_pi_A (numerical)
         2. Q_k of the new pi, A
         3. check Q_k >= Q_{k-1}                        update_pi_A keeps a step only if Q went up
         4. stop if Q_k - Q_{k-1} < tolerance
+
+    The start must obey the held zeros from the beginning: otherwise every step that sets them to 0
+    could lower Q, update_pi_A would reject it, and the fit would stay at the start.
 
     Parameters
     ----------
@@ -476,6 +515,7 @@ def fit_pi_A_to_counts(counts, pi, A, max_iterations=500, tolerance=1e-9):
     A:              (N, N) starting transition probabilities; no entry exactly 0 (log A is taken)
     max_iterations: int, upper limit on calls of update_pi_A
     tolerance:      float, stop when Q improves by less than this
+    fixed_zero:     (N, N) bool, True where the entry of A is held at 0; or None (nothing held)
 
     Returns
     -------
@@ -483,12 +523,18 @@ def fit_pi_A_to_counts(counts, pi, A, max_iterations=500, tolerance=1e-9):
     A:        (N, N) fitted transition probabilities
     q_values: list of float, Q of the start, then one per iteration; never decreasing
     """
-    # Step 0. Q of the starting values
+    # Step 0. The held entries of the start set to 0, then Q of the starting values
+    A = set_fixed_zeros(A, fixed_zero)
     q_values = [expected_log_weights(pi, A, counts)]
 
     for _ in range(max_iterations):
         # Step 1. New pi, A (kept only if Q went up)
-        pi, A = update_pi_A(counts, pi, A)
+        pi, A = update_pi_A(
+            counts,
+            pi,
+            A,
+            fixed_zero=fixed_zero,
+        )
 
         # Step 2. Q of the new pi, A
         q_values.append(expected_log_weights(pi, A, counts))

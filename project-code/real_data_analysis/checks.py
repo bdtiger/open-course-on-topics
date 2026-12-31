@@ -177,6 +177,8 @@ def run_label_count_fit_checks():
         2. Shares that hardly change (A close to the identity, as in the real data): the fitted p_t
            equal the exact ones, but A does not have to come back, because many A give almost the
            same shares. Its largest error is printed.
+        3. Entries held at 0 (fixed_zero, as MU -> T and MU -> MA in the real-data fit): an A whose
+           held entries are 0 comes back, and in every fit the held entries are exactly 0.
     Then resample_counts_per_week: every week keeps its number of cells.
     """
     pi = np.array([0.7, 0.2, 0.1])
@@ -204,6 +206,24 @@ def run_label_count_fit_checks():
         if A is A_changing:
             assert np.allclose(best["pi"], pi, atol=1e-4) and A_error < 1e-4
         print(f"fit to exact counts, {name}: fitted p_t equal the exact p_t; largest error in A {A_error:.4f}")
+
+    A_with_held_zeros = np.array([
+        [0.5, 0.3, 0.2],
+        [0.1, 0.6, 0.3],
+        [0.0, 0.0, 1.0],
+    ])
+    fixed_zero = A_with_held_zeros == 0   # MU -> MA and MU -> T held at 0
+    fits, best_index = starting_values.fit_pi_A_to_counts_from_several_starts(
+        1e6 * population_model.get_proportions(pi, A_with_held_zeros, 4),
+        10,
+        np.random.default_rng(0),
+        fixed_zero=fixed_zero,
+    )
+    assert all(np.all(fit["A"][fixed_zero] == 0) for fit in fits), "a held entry of A moved away from 0"
+    A_error = np.abs(fits[best_index]["A"] - A_with_held_zeros).max()
+    assert A_error < 1e-4
+    print(f"fit to exact counts, entries held at 0: they stay exactly 0 in all {len(fits)} fits; "
+          f"largest error in A {A_error:.4f}")
 
     counts = np.array([[144, 3, 30], [409, 8, 88]])
     resampled = population_model.resample_counts_per_week(counts, np.random.default_rng(0))

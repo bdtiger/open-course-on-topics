@@ -42,6 +42,18 @@ T_MARKER_GENES = [gene for gene in READ_ME_T_GENES if gene not in GENES_NOT_IN_F
 MU_MARKER_GENES = list(READ_ME_MU_GENES)                                                # 25 genes
 MARKER_GENES = T_MARKER_GENES + MU_MARKER_GENES  # 46 genes, always in this order
 
+# The genes the paper names for T against macrophage cluster 0 (Amoedo et al. 2024, Results p. 689,
+# Fig. 3a,b): mural genes higher in T, macrophage genes lower in T. Used only in the test runs.
+PAPER_T_HIGHER_GENES = ["Pdgfrb", "Adamts2", "Ano1", "Sema5a", "Cacna1c", "Myh11"]
+PAPER_T_LOWER_GENES = [
+    "Ptprc", "Cx3cr1", "Tlr2", "Tlr7", "Cd68", "Mrc1", "Cd300lb", "Sirpa", "Anxa2", "Anxa5", "Anxa6",
+]
+PAPER_GENES_ADDED = [gene for gene in PAPER_T_HIGHER_GENES + PAPER_T_LOWER_GENES if gene not in MARKER_GENES]  # 13 genes
+MARKER_AND_PAPER_GENES = MARKER_GENES + PAPER_GENES_ADDED   # 59 genes
+
+# The sort gate (obs["cell_identity"]) that was sorted only on day 21, in ss2
+DAY_21_ONLY_GATE = "tdtomato+_GFP+"
+
 
 def label_cells(adata):
     """
@@ -190,3 +202,21 @@ def cells_to_arrays(adata, genes):
         index=cells.obs_names,
     )
     return X, weeks, cell_labels
+
+
+def scanorama_coordinates(adata):
+    """
+    The batch-corrected coordinates of the MA, T and MU cells, in the order of cells_to_arrays.
+    Chiara's integration notebook made them with Scanorama from ss2 and ss3 (adata.obsm["Scanorama"])
+    and clustered the cells on them; the labels come from that clustering.
+
+    Parameters
+    ----------
+    adata: AnnData read from DATA_PATH
+
+    Returns
+    -------
+    (n_cells, 50) float array, row i is the same cell as row i of X from cells_to_arrays
+    """
+    keep = label_cells(adata) != "other"
+    return np.asarray(adata.obsm["Scanorama"])[keep]

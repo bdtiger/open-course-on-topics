@@ -139,6 +139,7 @@ def fit_from_several_starts(
     number_of_random_starts,
     random_generator,
     max_iterations=500,
+    variance_floor=1e-3,
 ):
     """
     Fit the population model by EM from several starting values and keep every fit. EM only climbs
@@ -167,6 +168,7 @@ def fit_from_several_starts(
     number_of_random_starts: int, number of random starts besides the Householder start
     random_generator:        numpy Generator; seeds k-means and every random start
     max_iterations:          int, upper limit on EM iterations per start
+    variance_floor:          smallest variance allowed, in the k-means start and in every M-step
 
     Returns
     -------
@@ -182,6 +184,7 @@ def fit_from_several_starts(
         number_of_states,
         number_of_weeks,
         random_generator,
+        variance_floor,
     )
     A_householder = householder_start(cluster_proportions[0], cluster_proportions[1])
     starts = [("householder", cluster_proportions[0], A_householder, means_kmeans, variances_kmeans)]
@@ -205,6 +208,7 @@ def fit_from_several_starts(
             means,
             variances,
             max_iterations=max_iterations,
+            variance_floor=variance_floor,
         )
         fits.append({
             "start": start,
@@ -227,6 +231,7 @@ def fit_pi_A_to_counts_from_several_starts(
     random_generator,
     max_iterations=500,
     floor=0.01,
+    fixed_zero=None,
 ):
     """
     Fit pi, A to known numbers of cells in each state in each week (fit_pi_A_to_counts) from several
@@ -247,6 +252,7 @@ def fit_pi_A_to_counts_from_several_starts(
     random_generator:        numpy Generator; seeds every random start
     max_iterations:          int, upper limit on calls of update_pi_A per start
     floor:                   smallest entry allowed in the Householder start's pi (log pi is taken)
+    fixed_zero:              (N, N) bool, True where the entry of A is held at 0 in every fit; or None
 
     Returns
     -------
@@ -276,6 +282,7 @@ def fit_pi_A_to_counts_from_several_starts(
             pi,
             A,
             max_iterations=max_iterations,
+            fixed_zero=fixed_zero,
         )
         fits.append({
             "start": start,

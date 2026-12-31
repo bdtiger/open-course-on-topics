@@ -105,33 +105,33 @@ All & 177 \ (98 / 79) & 505 \ (0 / 505) & 592 \ (0 / 592) & 901 \ (751 / 150) & 
 \label{fig:cells}
 \end{figure}
 
-\textbf{1. Batch and week are tied.} The read-me: ``ss2 has only day 21 and healthy sample while ss3 has day 7, day 14, day 21 (really few) and healthy.'' In the cells of the model, weeks 1 and 2 are ss3 only, and week 3 is mostly ss2 (751 of 901 cells, Table~\ref{tab:cells}).
+\textbf{1. Batch and week are tied:} The read-me: ``ss2 has only day 21 and healthy sample while ss3 has day 7, day 14, day 21 (really few) and healthy.'' In the cells of the model, weeks 1 and 2 are ss3 only, and week 3 is mostly ss2 (751 of 901 cells, Table~\ref{tab:cells}).
 
-\textbf{2. T is small, and its rise at week 3 is seen only in ss2.} There are 87 T cells in total: 3, 8, 11 and 65 per week, and 64 of the 65 week-3 T cells are ss2. As a share of all macrophages (MA + T), T stays between 0.8 and 2.1\,\% in ss3 in every week, while in ss2 it goes from 2.4\,\% (healthy) to 9.8\,\% (day 21) (Figure~\ref{fig:cells}, right).
+\textbf{2. T is small, and its rise at week 3 is seen only in ss2:} There are 87 T cells in total: 3, 8, 11 and 65 per week, and 64 of the 65 week-3 T cells are ss2. As a share of all macrophages (MA + T), T stays between 0.8 and 2.1\,\% in ss3 in every week, while in ss2 it goes from 2.4\,\% (healthy) to 9.8\,\% (day 21) (Figure~\ref{fig:cells}, right).
 
-\textbf{3. The number of cells per sort gate was set at sorting.} The paper (Methods) states that 190 tdTomato+ and 192 tdTomato$-$PDGFR$\beta$+ cells from healthy muscle, and 755 and 372 from day 21, were FACS-sorted into the ss2 plates. The gate of each cell is in \texttt{cell\_identity}. Two points matter for the states:
+\textbf{3. The number of cells per sort gate was set at sorting:} The paper (Methods) states that 190 tdTomato+ and 192 tdTomato$-$PDGFR$\beta$+ cells from healthy muscle, and 755 and 372 from day 21, were FACS-sorted into the ss2 plates. The gate of each cell is in \texttt{cell\_identity}. Two points matter for the states:
 \begin{itemize}
   \item In ss2, a tdTomato+ GFP+ gate was sorted only on day 21 (349 cells, 32 of them T). Chiara's ss2 notebook describes it as ``Macrophages, that have both tdtomato red and Pdgfrb GFP expression'', which matches the read-me's description of T (PDGFRb+ macrophages).
   \item All 315 MU cells come from the two tdTomato$-$ gates. The paper describes tdTomato+ cells as ``predominantly of macrophage origin'' and tdTomato$-$PDGFR$\beta$+ cells as ``predominantly mural cells and fibroblasts''.
 \end{itemize}
 
-\textbf{4. 46 of the 50 read-me genes are in the file.} Duxf3, AW822073, Rpl13 and Atp5c1 (all from the cluster-2 list) are missing. The model uses the other 46: 21 from the cluster-2 list and all 25 from the mural list.
+\textbf{4. 46 of the 50 read-me genes are in the file:} Duxf3, AW822073, Rpl13 and Atp5c1 (all from the cluster-2 list) are missing. The model uses the other 46: 21 from the cluster-2 list and all 25 from the mural list.
 
-\textbf{5. The gene values of ss2 and ss3 are on two scales.} In the file, ss2 values are stored as log1p(read counts) and ss3 values as log1p applied twice to counts per $10^4$, so the two batches cannot be compared as they are. This comes from how Chiara's integration notebook combined the two datasets. \emph{Fix before fitting:} undo log1p once for ss2 and twice for ss3, scale every cell to a total of $10^4$, then take log1p again.
+\textbf{5. The gene values of ss2 and ss3 are on two scales:} In the file, ss2 values are stored as log1p(read counts) and ss3 values as log1p applied twice to counts per $10^4$, so the two batches cannot be compared as they are. This comes from how Chiara's integration notebook combined the two datasets. \emph{Fix before fitting:} undo log1p once for ss2 and twice for ss3, scale every cell to a total of $10^4$, then take log1p again.
 
 % ---------- 3 ----------
 \section{Questions}
 
 \begin{enumerate}
-  \item \textbf{Sorting and $p_t$.} The model reads the share of each state on a day as $p_t$, but the number of cells per gate was set at sorting (finding 3). Are the FACS gate percentages available, so that the shares can be corrected? \emph{If not, I will use the counts as they are and report this as a limitation.}
+  \item \textbf{Sorting and $p_t$:} The model reads the share of each state on a day as $p_t$, but the number of cells per gate was set at sorting (finding 3). Are the FACS gate percentages available, so that the shares can be corrected? \emph{If not, I will use the counts as they are and report this as a limitation.}
 
-  \item \textbf{Batch.} Batch and week are tied, and the rise of T is seen only in ss2 (findings 1 and 2). \emph{I plan to fit all 2175 cells and compare with two fits: ss3 cells only, and without the day-21-only tdTomato+ GFP+ gate.} Is this enough, or should the batch be part of the model?
+  \item \textbf{Batch:} Batch and week are tied, and the rise of T is seen only in ss2 (findings 1 and 2). \emph{I plan to fit all 2175 cells and compare with two fits: ss3 cells only, and without the day-21-only tdTomato+ GFP+ gate.} Is this enough, or should the batch be part of the model?
 
-  \item \textbf{Fewer free entries in $A$.} With four time points, each column of $A$ has three equations for three unknowns, and small changes in the proportions cause large changes in the T and MU rows (week 5--6 report, Section 6). On the toy data the T row was already the least accurate (week 7--8 report), and the real data have only 87 T cells. May I fix some entries of $A$ at 0, for example MU~$\to$~MA and MU~$\to$~T, so that fewer entries are estimated?
+  \item \textbf{Fewer free entries in $A$:} With four time points, each column of $A$ has three equations for three unknowns, and small changes in the proportions cause large changes in the T and MU rows (week 5--6 report, Section 6). On the toy data the T row was already the least accurate (week 7--8 report), and the real data have only 87 T cells. May I fix some entries of $A$ at 0, for example MU~$\to$~MA and MU~$\to$~T, so that fewer entries are estimated?
 
-  \item \textbf{Mural cells} (for Chiara). Macrophages carry a red mark (tdTomato) that stays even if the cell changes into another cell type. But none of the mural cells in the data is red (finding 3). Can they still have come from macrophages? (Chiara's ss2 notebook notes that about 30\,\% of macrophages are not red.) If not, the change we can see in these data ends at the PDGFRb+ macrophages (MA $\to$ T), not at the mural cells.
+  \item \textbf{Mural cells} (for Chiara): Macrophages carry a red mark (tdTomato) that stays even if the cell changes into another cell type. But none of the mural cells in the data is red (finding 3). Can they still have come from macrophages? (Chiara's ss2 notebook notes that about 30\,\% of macrophages are not red.) If not, the change we can see in these data ends at the PDGFRb+ macrophages (MA $\to$ T), not at the mural cells.
 
-  \item \textbf{Genes} (for Chiara). Four of the 50 read-me genes are not in the file (finding 4). I will use the other 46. Is that right, or are there better marker genes for this file?
+  \item \textbf{Genes} (for Chiara): Four of the 50 read-me genes are not in the file (finding 4). I will use the other 46. Is that right, or are there better marker genes for this file?
 \end{enumerate}
 
 % ---------- 4 ----------

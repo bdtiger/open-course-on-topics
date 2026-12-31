@@ -272,7 +272,14 @@ def figure_log_likelihood_per_start(fit_results):
     ax.grid(axis="y", color=plotting.GRID, linewidth=0.5)
     for side in ["top", "right"]:
         ax.spines[side].set_visible(False)
-    ax.legend(loc="lower right", frameon=False, fontsize=6.5)
+    ax.legend(
+        loc="lower right",
+        frameon=True,
+        facecolor="white",
+        edgecolor="none",
+        framealpha=1,
+        fontsize=6.5,
+    )
     fig.tight_layout()
     return fig
 
@@ -347,15 +354,18 @@ def figure_fitted_against_observed_proportions(fit_results):
     return fig
 
 
-def figure_fitted_against_observed_label_shares(label_count_results):
+def figure_fitted_against_observed_label_shares(label_count_results, paper_fit_results=None):
     """
     The fit of pi, A to the label counts, one panel per state: the fitted p_t = pi A^t (line) against
     the observed share of each week's cells with that label (dots). Each panel has its own y-axis,
     because T is a few per cent of the cells and MA about 80 %. If the model fits, the dots lie on the line.
+    With paper_fit_results, the paper fit (MU -> T and MU -> MA held at 0) is a dashed line beside the
+    free fit (solid).
 
     Parameters
     ----------
-    label_count_results: dict from results/real_data_label_count_fit.json
+    label_count_results: dict from results/real_data_label_count_fit.json (the free fit)
+    paper_fit_results:   dict from results/real_data_label_count_fit_paper.json, or None
 
     Returns
     -------
@@ -364,18 +374,23 @@ def figure_fitted_against_observed_label_shares(label_count_results):
     days = label_count_results["days"]   # Healthy, D7, D14, D21
     weeks = np.arange(len(days))
     shares = 100 * np.array(label_count_results["shares"])                       # (weeks, states), per cent
-    proportions_fit = 100 * np.array(label_count_results["best"]["proportions"])  # (weeks, states), per cent
+    fitted = [("free fit", "-", 100 * np.array(label_count_results["best"]["proportions"]))]   # (weeks, states), per cent
+    if paper_fit_results is not None:
+        fitted.append(("paper fit", "--", 100 * np.array(paper_fit_results["best"]["proportions"])))
+    highest_fitted = np.max([proportions for _, _, proportions in fitted], axis=(0, 1))   # (states,)
     states = label_count_results["states"]
     fig, axes = plt.subplots(1, len(states), figsize=(9, 2.6))
     for j, (ax, state) in enumerate(zip(axes, states)):
         colour = plotting.STATE_COLOURS[state]
-        ax.plot(
-            weeks,
-            proportions_fit[:, j],
-            color=colour,
-            linewidth=1.4,
-            zorder=2,
-        )
+        for _, line_style, proportions_fit in fitted:
+            ax.plot(
+                weeks,
+                proportions_fit[:, j],
+                color=colour,
+                linestyle=line_style,
+                linewidth=1.4,
+                zorder=2,
+            )
         ax.scatter(
             weeks,
             shares[:, j],
@@ -387,7 +402,7 @@ def figure_fitted_against_observed_label_shares(label_count_results):
         )
         ax.set_xticks(weeks, days)
         ax.set_xlim(weeks[0] - 0.3, weeks[-1] + 0.3)
-        ax.set_ylim(0, min(100, 1.25 * max(shares[:, j].max(), proportions_fit[:, j].max())))
+        ax.set_ylim(0, min(100, 1.25 * max(shares[:, j].max(), highest_fitted[j])))
         ax.set_title(f"{state} cells", loc="left")
         ax.grid(axis="y", color=plotting.GRID, linewidth=0.5)
         ax.set_axisbelow(True)
@@ -395,64 +410,111 @@ def figure_fitted_against_observed_label_shares(label_count_results):
             ax.spines[side].set_visible(False)
     axes[0].set_ylabel("share of the week's cells (%)")
 
-    # Legend for the two kinds of mark, in gray (the colour is the state)
-    axes[0].plot([], [], color=plotting.GRAY, linewidth=1.4, label=r"fitted $p_t = \hat\pi \hat A^t$")
+    # Legend for the kinds of mark, in gray (the colour is the state)
+    for name, line_style, _ in fitted:
+        axes[0].plot(
+            [],
+            [],
+            color=plotting.GRAY,
+            linestyle=line_style,
+            linewidth=1.4,
+            label=rf"{name}: $p_t = \hat\pi \hat A^t$",
+        )
     axes[0].scatter([], [], s=18, color=plotting.GRAY, label="observed share (labels)")
     axes[0].legend(loc="lower right", frameon=False, fontsize=6.5)
     fig.tight_layout()
     return fig
 
 
-def figure_label_count_A_with_bootstrap_ranges(label_count_results):
+def figure_label_count_A_with_bootstrap_ranges(label_count_results, paper_fit_results=None):
     """
     Every entry of the A fitted to the label counts (dot) with its bootstrap range, from the 5th to the
     95th percentile of the refits to resampled counts (bar). One row per entry, "MA → T" = the share of
     MA cells that move to T in one week; the colour is the state the cells move from. A short bar means
     the counts fix that entry well; a long bar means many values fit the counts about as well.
+    With paper_fit_results, each row has two marks: the free fit (circle, upper) and the paper fit
+    (diamond, lower); an entry held at 0 in the paper fit is an open diamond at 0, without a bar.
 
     Parameters
     ----------
-    label_count_results: dict from results/real_data_label_count_fit.json
+    label_count_results: dict from results/real_data_label_count_fit.json (the free fit)
+    paper_fit_results:   dict from results/real_data_label_count_fit_paper.json, or None
 
     Returns
     -------
     matplotlib Figure
     """
     states = label_count_results["states"]
-    A = np.array(label_count_results["best"]["A"])
-    A_low = np.array(label_count_results["bootstrap"]["A_5th_percentile"])
-    A_high = np.array(label_count_results["bootstrap"]["A_95th_percentile"])
-    fig, ax = plt.subplots(figsize=(4.6, 3.2))
-    row_labels = []
-    for i, state_from in enumerate(states):
-        colour = plotting.STATE_COLOURS[state_from]
-        for j, state_to in enumerate(states):
-            row = len(row_labels)
-            row_labels.append(f"{state_from} → {state_to}")
-            ax.plot(
-                [A_low[i, j], A_high[i, j]],
-                [row, row],
-                color=colour,
-                alpha=0.35,
-                linewidth=4,
-                solid_capstyle="round",
-                zorder=2,
-            )
-            ax.scatter(
-                A[i, j],
-                row,
-                s=22,
-                color=colour,
-                edgecolors="white",
-                linewidths=0.8,
-                zorder=3,
-            )
-        if i < len(states) - 1:
-            ax.axhline(len(row_labels) - 0.5, color=plotting.GRID, linewidth=0.8)
+    fits = [("free fit", "o", label_count_results)]
+    if paper_fit_results is not None:
+        fits.append(("paper fit (MU → T, MU → MA held at 0)", "D", paper_fit_results))
+    offsets = [0.0] if len(fits) == 1 else [-0.18, 0.18]   # Row offset of each fit's marks
+    fig, ax = plt.subplots(figsize=(4.6, 3.2 if len(fits) == 1 else 3.8))
+    row_labels = [f"{state_from} → {state_to}" for state_from in states for state_to in states]
+    for (_, marker, results), offset in zip(fits, offsets):
+        A = np.array(results["best"]["A"])
+        A_low = np.array(results["bootstrap"]["A_5th_percentile"])
+        A_high = np.array(results["bootstrap"]["A_95th_percentile"])
+        held = {
+            (states.index(state_from), states.index(state_to))
+            for state_from, state_to in results.get("fixed_zero_transitions", [])
+        }
+        for i, state_from in enumerate(states):
+            colour = plotting.STATE_COLOURS[state_from]
+            for j in range(len(states)):
+                row = i * len(states) + j + offset
+                if (i, j) in held:   # Held at 0: no bar, an open mark at 0
+                    ax.scatter(
+                        0,
+                        row,
+                        s=20,
+                        marker=marker,
+                        facecolors="white",
+                        edgecolors=colour,
+                        linewidths=0.9,
+                        zorder=3,
+                    )
+                    continue
+                ax.plot(
+                    [A_low[i, j], A_high[i, j]],
+                    [row, row],
+                    color=colour,
+                    alpha=0.35,
+                    linewidth=4,
+                    solid_capstyle="round",
+                    zorder=2,
+                )
+                ax.scatter(
+                    A[i, j],
+                    row,
+                    s=22,
+                    marker=marker,
+                    color=colour,
+                    edgecolors="white",
+                    linewidths=0.8,
+                    zorder=3,
+                )
+    for i in range(1, len(states)):
+        ax.axhline(i * len(states) - 0.5, color=plotting.GRID, linewidth=0.8)
 
-    # Legend for the two kinds of mark, in gray (the colour is the state the cells move from)
-    ax.scatter([], [], s=22, color=plotting.GRAY, label="best fit")
-    ax.plot([], [], color=plotting.GRAY, alpha=0.35, linewidth=4, label="bootstrap 5th–95th percentile")
+    # Legend for the kinds of mark, in gray (the colour is the state the cells move from)
+    for name, marker, _ in fits:
+        ax.scatter(
+            [],
+            [],
+            s=22,
+            marker=marker,
+            color=plotting.GRAY,
+            label=name,
+        )
+    ax.plot(
+        [],
+        [],
+        color=plotting.GRAY,
+        alpha=0.35,
+        linewidth=4,
+        label="bootstrap 5th–95th percentile",
+    )
     ax.legend(loc="center", bbox_to_anchor=(0.5, 0.78), frameon=False, fontsize=6.5)   # Beside the MA rows, where no bar reaches
 
     ax.set_yticks(range(len(row_labels)), row_labels)
@@ -485,11 +547,12 @@ if __name__ == "__main__":
         "real_data_fitted_against_observed_proportions",
     )
     label_count_results = load_results(experiments.RESULTS_DIR, "real_data_label_count_fit")
+    paper_fit_results = load_results(experiments.RESULTS_DIR, "real_data_label_count_fit_paper")
     plotting.save_figure(
-        figure_fitted_against_observed_label_shares(label_count_results),
+        figure_fitted_against_observed_label_shares(label_count_results, paper_fit_results),
         "real_data_fitted_against_observed_label_shares",
     )
     plotting.save_figure(
-        figure_label_count_A_with_bootstrap_ranges(label_count_results),
+        figure_label_count_A_with_bootstrap_ranges(label_count_results, paper_fit_results),
         "real_data_label_count_A_with_bootstrap_ranges",
     )

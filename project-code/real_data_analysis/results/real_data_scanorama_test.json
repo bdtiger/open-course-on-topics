@@ -1,0 +1,112 @@
+{
+  "number_of_states": 8,
+  "number_of_random_starts": 9,
+  "max_iterations": 500,
+  "seed": 0,
+  "coordinates": 50,
+  "clear_t_group_cells": 50,
+  "clear_t_group_share": 0.8,
+  "best_index": 1,
+  "starts": [
+    {
+      "start": "householder",
+      "final_log_likelihood": 160384.7971915829,
+      "t_group_cells": [
+        202,
+        85,
+        0
+      ],
+      "clear_t_group": false
+    },
+    {
+      "start": "random",
+      "final_log_likelihood": 160648.91272469782,
+      "t_group_cells": [
+        2,
+        57,
+        1
+      ],
+      "clear_t_group": true
+    },
+    {
+      "start": "random",
+      "final_log_likelihood": 159845.7950473234,
+      "t_group_cells": [
+        3,
+        62,
+        1
+      ],
+      "clear_t_group": true
+    },
+    {
+      "start": "random",
+      "final_log_likelihood": 159804.76633894193,
+      "t_group_cells": [
+        1,
+        56,
+        1
+      ],
+      "clear_t_group": true
+    },
+    {
+      "start": "random",
+      "final_log_likelihood": 160614.55516336422,
+      "t_group_cells": [
+        2,
+        58,
+        1
+      ],
+      "clear_t_group": true
+    },
+    {
+      "start": "random",
+      "final_log_likelihood": 159380.10486944774,
+      "t_group_cells": [
+        98,
+        70,
+        0
+      ],
+      "clear_t_group": false
+    },
+    {
+      "start": "random",
+      "final_log_likelihood": 159817.94569092826,
+      "t_group_cells": [
+        4,
+        65,
+        1
+      ],
+      "clear_t_group": true
+    },
+    {
+      "start": "random",
+      "final_log_likelihood": 159895.56420829872,
+      "t_group_cells": [
+        2,
+        60,
+        1
+      ],
+      "clear_t_group": true
+    },
+    {
+      "start": "random",
+      "final_log_likelihood": 159405.52754812548,
+      "t_group_cells": [
+        98,
+        70,
+        0
+      ],
+      "clear_t_group": false
+    },
+    {
+      "start": "random",
+      "final_log_likelihood": 159799.29791315258,
+      "t_group_cells": [
+        4,
+        66,
+        1
+      ],
+      "clear_t_group": true
+    }
+  ]
+}
